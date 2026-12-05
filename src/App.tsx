@@ -2487,6 +2487,7 @@ export default function App() {
         onSheetInfoChange={setSheetInfo}
         onSheetPlayersLoaded={setSheetPlayers}
         onSheetMatchLogsLoaded={setSheetMatchLogs}
+        onLocalAccountsChange={handleLocalAccountsChange}
         requestSheetConfirm={requestSheetConfirm}
       />
 

@@ -46,6 +46,7 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
   const [regEducation, setRegEducation] = useState<EducationLevel>('大學');
   const [regStudyStatus, setRegStudyStatus] = useState<StudyStatus>('正在就讀');
   const [regGender, setRegGender] = useState<GenderOption>('生理女');
+  const [regConfirmedAge15, setRegConfirmedAge15] = useState<boolean>(false);
 
   // Login form fields
   const [loginUsername, setLoginUsername] = useState<string>('');
@@ -72,6 +73,10 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
     }
     if (!nickname || nickname.length > 16 || UNSAFE_PREFIX_RE.test(nickname)) {
       setErrorMsg('請輸入 1–16 字元的玩家暱稱（不可用符號開頭）。');
+      return;
+    }
+    if (!regConfirmedAge15) {
+      setErrorMsg('本遊戲內容包含打屁股懲罰情節，須確認年滿 15 歲方可註冊帳號。');
       return;
     }
 
@@ -372,6 +377,20 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
                       );
                     })}
                   </div>
+                </div>
+
+                <div className="flex items-center gap-3 rounded-xl border border-slate-700/80 bg-[#0E1629] px-4 py-3">
+                  <input
+                    id="reg-age-checkbox"
+                    type="checkbox"
+                    required
+                    checked={regConfirmedAge15}
+                    onChange={(e) => setRegConfirmedAge15(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-400 focus:ring-amber-400"
+                  />
+                  <label htmlFor="reg-age-checkbox" className="text-xs font-bold text-slate-200 cursor-pointer">
+                    我已確認本人已年滿 15 歲（因本遊戲內容包含打屁股懲罰情節）
+                  </label>
                 </div>
 
                 <button

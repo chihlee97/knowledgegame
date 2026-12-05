@@ -13,6 +13,8 @@ import {
   PlusCircle,
   RefreshCw,
   ShieldCheck,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -55,6 +57,7 @@ interface AdminPortalModalProps {
   onSheetInfoChange: (info: SheetConnectionInfo | null) => void;
   onSheetPlayersLoaded: (players: PlayerAccountRecord[]) => void;
   onSheetMatchLogsLoaded: (logs: SheetMatchLogEntry[]) => void;
+  onLocalAccountsChange?: (accounts: PlayerAccountRecord[]) => void;
   requestSheetConfirm: (req: SheetConfirmRequest) => void;
 }
 
@@ -70,6 +73,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   onSheetInfoChange,
   onSheetPlayersLoaded,
   onSheetMatchLogsLoaded,
+  onLocalAccountsChange,
   requestSheetConfirm,
 }) => {
   const [sheetInput, setSheetInput] = useState<string>(sheetInfo?.spreadsheetId ?? '');
@@ -597,6 +601,65 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Local Account Management & Deletion */}
+              <div className="rounded-2xl border border-slate-700/80 bg-[#162038] p-5">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Users className="h-5 w-5 text-amber-400" />
+                    <h3 className="text-base font-black text-white">
+                      本機玩家帳號管理（刪除多餘帳號）
+                    </h3>
+                  </div>
+                  <span className="text-xs text-slate-400">共 {localAccounts.length} 個本機註冊帳號</span>
+                </div>
+
+                {localAccounts.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-400">
+                    目前本機尚無任何註冊帳號。
+                  </div>
+                ) : (
+                  <div className="mt-3 max-h-60 overflow-auto divide-y divide-slate-800/70">
+                    {localAccounts.map((acc) => (
+                      <div key={acc.username} className="flex items-center justify-between py-2.5 text-xs">
+                        <div>
+                          <div className="font-bold text-white">
+                            {acc.nickname} <span className="text-slate-400">(@{acc.username})</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {acc.educationLevel} · {acc.studyStatus} · {acc.gender} · 現金 ${acc.cash.toLocaleString()}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            requestSheetConfirm({
+                              title: `確認刪除本機玩家帳號「${acc.username}」`,
+                              description: '將從此瀏覽器本機儲存中永久移除該帳號及其對戰紀錄。',
+                              actionButtonLabel: '確認刪除帳號',
+                              details: [
+                                { label: '玩家帳號', value: acc.username },
+                                { label: '玩家暱稱', value: acc.nickname },
+                              ],
+                              onConfirm: async () => {
+                                const nextAccounts = localAccounts.filter(
+                                  (a) => a.username.toLowerCase() !== acc.username.toLowerCase(),
+                                );
+                                onLocalAccountsChange?.(nextAccounts);
+                                setStatusMsg(`已成功刪除本機帳號「${acc.username}」。`);
+                              },
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 font-bold text-rose-200 hover:bg-rose-500/25"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>刪除帳號</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Statistics Dashboard (Owner Only) */}
