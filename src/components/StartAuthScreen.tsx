@@ -76,7 +76,7 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
       return;
     }
     if (!regConfirmedAge15) {
-      setErrorMsg('本遊戲內容包含打屁股懲罰情節，須確認年滿 15 歲方可註冊帳號。');
+      setErrorMsg('須確認年滿 15 歲方可註冊帳號。');
       return;
     }
 
@@ -389,7 +389,7 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
                     className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-400 focus:ring-amber-400"
                   />
                   <label htmlFor="reg-age-checkbox" className="text-xs font-bold text-slate-200 cursor-pointer">
-                    我已確認本人已年滿 15 歲（因本遊戲內容包含打屁股懲罰情節）
+                    我已確認本人已年滿 15 歲
                   </label>
                 </div>
 
