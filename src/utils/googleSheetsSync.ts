@@ -386,6 +386,7 @@ function serializeRecordToCleanRow(record: PlayerAccountRecord): (string | numbe
     highestStage,
     record.createdAt,
     record.updatedAt,
+    sanitizeSheetCellText(record.passwordHash),
   ];
 }
 
@@ -417,9 +418,11 @@ function parseCleanRowToRecord(row: unknown[], rowIndex: number): PlayerAccountR
     ? Math.max(1, Number(row[14] ?? 1) || 1)
     : Math.max(1, Number(row[12] ?? 1) || 1);
 
+  const passwordHash = String(row[17] ?? '').trim();
+
   return {
     username,
-    passwordHash: '',
+    passwordHash,
     nickname,
     educationLevel,
     studyStatus,
@@ -1157,7 +1160,93 @@ export async function syncMatchLogToRemoteSheet(
   }
 }
 
-export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+export async function fetchRemoteSheetPlayers(): Promise<PlayerAccountRecord[]> {
+  const endpoint = getPlayerSyncEndpoint();
+  if (!endpoint) return [];
+  try {
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { players?: Array<Record<string, unknown>> };
+    if (!Array.isArray(data?.players)) return [];
+    const results: PlayerAccountRecord[] = [];
+    for (const p of data.players) {
+      const username = String(p.username ?? '').trim();
+      if (!username) continue;
+      results.push({
+        username,
+        passwordHash: String(p.passwordHash ?? ''),
+        nickname: String(p.nickname ?? username).trim() || username,
+        educationLevel: normalizeEducationLevel(String(p.educationLevel ?? '')),
+        studyStatus: normalizeStudyStatus(String(p.studyStatus ?? '')),
+        gender: normalizeGender(String(p.gender ?? '')),
+        selectedProtagonistId: String(p.selectedProtagonistId ?? 'protag_1'),
+        cash: Number(p.cash ?? 500),
+        totalWins: Number(p.totalWins ?? 0),
+        totalLosses: Number(p.totalLosses ?? 0),
+        totalSpankedBoss: Number(p.totalSpankedBoss ?? 0),
+        totalSpankedByBoss: Number(p.totalSpankedByBoss ?? 0),
+        totalUltimateSpankedBoss: Number(p.totalUltimateSpankedBoss ?? 0),
+        totalUltimateSpankedByBoss: Number(p.totalUltimateSpankedByBoss ?? 0),
+        highestUnlockedStage: Number(p.highestUnlockedStage ?? 1),
+        bossCashMap: {},
+        bossStats: {},
+        history: [],
+        createdAt: String(p.createdAt ?? ''),
+        updatedAt: String(p.updatedAt ?? ''),
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+export const APPS_SCRIPT_TEMPLATE = `function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('玩家統計比較');
+  if (!sheet) {
+    return ContentService.createTextOutput(JSON.stringify({ players: [] }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return ContentService.createTextOutput(JSON.stringify({ players: [] }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  var players = [];
+  for (var i = 0; i < values.length; i++) {
+    var r = values[i];
+    if (r[0]) {
+      players.push({
+        username: r[0],
+        nickname: r[1],
+        educationLevel: r[2],
+        studyStatus: r[3],
+        gender: r[4],
+        selectedProtagonistId: r[5],
+        cash: Number(r[6]) || 500,
+        totalWins: Number(r[7]) || 0,
+        totalLosses: Number(r[8]) || 0,
+        totalSpankedBoss: Number(r[10]) || 0,
+        totalSpankedByBoss: Number(r[11]) || 0,
+        totalUltimateSpankedBoss: Number(r[12]) || 0,
+        totalUltimateSpankedByBoss: Number(r[13]) || 0,
+        highestUnlockedStage: Number(r[14]) || 1,
+        createdAt: String(r[15] || ''),
+        updatedAt: String(r[16] || ''),
+        passwordHash: String(r[17] || ''),
+      });
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify({ players: players }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.tryLock(10000);
   try {
@@ -1174,8 +1263,8 @@ export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
       if (row.length === 15) {
         row = row.slice(0, 12).concat([0, 0], row.slice(12));
       }
-      while (row.length < headers.length) row.push('');
-      if (row.length > headers.length) row = row.slice(0, headers.length);
+      while (row.length < 18) row.push('');
+      if (row.length > 18) row = row.slice(0, 18);
 
       var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
       var targetRow = -1;
@@ -1186,7 +1275,7 @@ export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
         }
       }
       if (targetRow > 0) {
-        sheet.getRange(targetRow, 1, 1, headers.length).setValues([row]);
+        sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
       } else {
         sheet.appendRow(row);
       }

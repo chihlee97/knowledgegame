@@ -68,8 +68,10 @@ import {
   type SheetMatchLogEntry,
   computeAggregateStats,
   computeHighestUnlockedStage,
+  fetchRemoteSheetPlayers,
   loadLastSheetLink,
   loadLocalAccounts,
+  mergePlayerLists,
   saveLocalAccounts,
   subscribeGoogleAuth,
   syncMatchLogToRemoteSheet,
@@ -233,6 +235,20 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    fetchRemoteSheetPlayers()
+      .then((remotePlayers) => {
+        if (remotePlayers.length > 0) {
+          setLocalAccounts((prev) => {
+            const merged = mergePlayerLists(remotePlayers, prev);
+            saveLocalAccounts(merged);
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
