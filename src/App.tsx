@@ -1072,11 +1072,6 @@ export default function App() {
   const handleSelectProtagonist = (roleId: string) => {
     const nextRole = getProtagonistById(roleId);
     setSelectedProtagonistId(nextRole.id);
-    const trimmed = playerName.trim();
-    const isPresetName = !trimmed || PROTAGONIST_ROLES.some((r) => r.name === trimmed);
-    if (isPresetName) {
-      setPlayerName(nextRole.name);
-    }
   };
 
   const handleUpdateAssetSlot = useCallback(

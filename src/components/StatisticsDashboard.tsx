@@ -451,14 +451,16 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                   <th className="py-2 px-2 font-bold">玩家</th>
                   <th className="py-2 px-2 font-bold">對手（模式）</th>
                   <th className="py-2 px-2 font-bold">勝負</th>
-                  <th className="py-2 px-2 font-bold">是否為終極懲罰</th>
+                  <th className="py-2 px-2 font-bold">懲罰狀態</th>
                   <th className="py-2 px-2 font-bold">被誰打屁股／打誰屁股</th>
                   <th className="py-2 px-2 text-right font-bold">結算現金</th>
                   <th className="py-2 pl-2 font-bold">紀錄／嗆聲</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {matchLogs.slice(0, 100).map((log) => (
+                {matchLogs.slice(0, 100).map((log) => {
+                  const status = log.punishmentStatus || (log.isUltimatePunishment ? '終極懲罰' : log.bankruptPunished ? '普通懲罰' : '無懲罰');
+                  return (
                   <tr key={`${log.matchId}_${log.username}`} className="hover:bg-slate-800/40">
                     <td className="whitespace-nowrap py-2.5 pr-3 font-mono-num text-[11px] text-slate-400">
                       {log.recordedAt || '—'}
@@ -485,16 +487,20 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                       </span>
                     </td>
                     <td className="py-2.5 px-2">
-                      {log.isUltimatePunishment ? (
+                      {status === '終極懲罰' ? (
                         <span className="inline-block rounded bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-black text-fuchsia-300">
-                          是（終極懲罰）
+                          終極懲罰
+                        </span>
+                      ) : status === '普通懲罰' ? (
+                        <span className="inline-block rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-black text-amber-300">
+                          普通懲罰
                         </span>
                       ) : (
-                        <span className="text-slate-500">否</span>
+                        <span className="text-slate-500">無懲罰</span>
                       )}
                     </td>
                     <td className="py-2.5 px-2">
-                      {log.bankruptPunished && log.result !== 'TIE' ? (
+                      {status !== '無懲罰' && log.result !== 'TIE' ? (
                         <span
                           className={`inline-block rounded px-2 py-0.5 text-[11px] font-black ${
                             log.result === 'LOSS'
@@ -515,7 +521,8 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                       {log.tauntComment || '—'}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

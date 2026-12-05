@@ -51,6 +51,8 @@ export interface SheetMatchRecord {
   tauntComment: string;
 }
 
+export type PunishmentStatus = '無懲罰' | '普通懲罰' | '終極懲罰';
+
 export interface SheetMatchLogEntry {
   matchId: string;
   recordedAt: string;
@@ -64,6 +66,7 @@ export interface SheetMatchLogEntry {
   result: 'WIN' | 'LOSS' | 'TIE';
   bankruptPunished: boolean;
   isUltimatePunishment: boolean;
+  punishmentStatus: PunishmentStatus;
   spankDetail: string;
   cashAfter: number;
   tauntComment: string;
@@ -133,8 +136,7 @@ export const MATCH_LOG_HEADERS = [
   '對戰模式',
   '對手名稱',
   '勝負結果',
-  '是否破產懲罰',
-  '是否為終極懲罰',
+  '懲罰狀態',
   '打屁股對象（懲罰明細）',
   '結算後現金',
   '對戰紀錄／嗆聲',
@@ -478,12 +480,23 @@ export async function getSpreadsheetMetadata(
   };
 }
 
+export function formatPunishmentStatus(
+  result: 'WIN' | 'LOSS' | 'TIE',
+  bankruptPunished: boolean,
+  isUltimatePunishment?: boolean,
+): PunishmentStatus {
+  if (!bankruptPunished || result === 'TIE') return '無懲罰';
+  return isUltimatePunishment ? '終極懲罰' : '普通懲罰';
+}
+
 export function formatSpankRelation(
   result: 'WIN' | 'LOSS' | 'TIE',
   bankruptPunished: boolean,
   opponentName: string,
+  isUltimatePunishment?: boolean,
 ): string {
-  if (!bankruptPunished || result === 'TIE') return '無懲罰';
+  const status = formatPunishmentStatus(result, bankruptPunished, isUltimatePunishment);
+  if (status === '無懲罰') return '無懲罰';
   const cleanOpp = opponentName.trim() || '對手';
   return result === 'LOSS' ? `被「${cleanOpp}」打屁股` : `打「${cleanOpp}」屁股`;
 }
@@ -508,10 +521,16 @@ export function serializeMatchLogToRow(
   >,
   match: SheetMatchRecord,
 ): (string | number)[] {
+  const punishmentStatus = formatPunishmentStatus(
+    match.result,
+    match.bankruptPunished,
+    match.isUltimatePunishment,
+  );
   const spankDetail = formatSpankRelation(
     match.result,
     match.bankruptPunished,
     match.opponentName,
+    match.isUltimatePunishment,
   );
   return [
     sanitizeSheetCellText(match.id),
@@ -524,8 +543,7 @@ export function serializeMatchLogToRow(
     match.mode,
     sanitizeSheetCellText(match.opponentName),
     formatResultLabel(match.result),
-    match.bankruptPunished ? '是' : '否',
-    match.isUltimatePunishment ? '是' : '否',
+    punishmentStatus,
     sanitizeSheetCellText(spankDetail),
     Math.max(0, Math.round(match.cashAfter)),
     sanitizeSheetCellText(match.tauntComment),
@@ -538,16 +556,36 @@ function parseMatchLogRow(row: unknown[], rowIndex: number): SheetMatchLogEntry 
   if (!matchId || !username) return null;
 
   const result = parseResultLabel(String(row[9] ?? ''));
-  const bankruptPunished = String(row[10] ?? '').trim() === '是';
-  const opponentName = String(row[8] ?? '').trim() || '對手';
+  const rawStatus = String(row[10] ?? '').trim();
+  let bankruptPunished = false;
+  let isUltimatePunishment = false;
+  let punishmentStatus: PunishmentStatus = '無懲罰';
 
-  const col11 = String(row[11] ?? '').trim();
-  const isNew15Col = row.length >= 15 || col11 === '是' || col11 === '否';
-  const isUltimatePunishment = isNew15Col ? col11 === '是' : false;
+  if (rawStatus === '終極懲罰') {
+    bankruptPunished = true;
+    isUltimatePunishment = true;
+    punishmentStatus = '終極懲罰';
+  } else if (rawStatus === '普通懲罰' || rawStatus === '是') {
+    bankruptPunished = true;
+    isUltimatePunishment = false;
+    punishmentStatus = '普通懲罰';
+  } else {
+    const col11 = String(row[11] ?? '').trim();
+    if (col11 === '是') {
+      bankruptPunished = true;
+      isUltimatePunishment = true;
+      punishmentStatus = '終極懲罰';
+    } else if (rawStatus === '是' || rawStatus === '是(破產)') {
+      bankruptPunished = true;
+      punishmentStatus = '普通懲罰';
+    }
+  }
+
+  const opponentName = String(row[8] ?? '').trim() || '對手';
   const spankDetail =
-    (isNew15Col ? String(row[12] ?? '').trim() : col11) ||
-    formatSpankRelation(result, bankruptPunished, opponentName);
-  const parsedCash = Number(isNew15Col ? row[13] : row[12]);
+    String(row[11] ?? '').trim() ||
+    formatSpankRelation(result, bankruptPunished, opponentName, isUltimatePunishment);
+  const parsedCash = Number(row[12]);
 
   return {
     matchId,
@@ -562,9 +600,10 @@ function parseMatchLogRow(row: unknown[], rowIndex: number): SheetMatchLogEntry 
     result,
     bankruptPunished,
     isUltimatePunishment,
+    punishmentStatus,
     spankDetail,
     cashAfter: Number.isFinite(parsedCash) ? Math.max(0, Math.round(parsedCash)) : 0,
-    tauntComment: String(isNew15Col ? (row[14] ?? '') : (row[13] ?? '')).trim(),
+    tauntComment: String(row[13] ?? '').trim(),
     rowIndex,
   };
 }
@@ -751,7 +790,7 @@ export async function writeMatchLogHeaders(
   spreadsheetId: string,
   tabName = DEFAULT_MATCH_LOG_TAB_NAME,
 ): Promise<void> {
-  const range = encodeURIComponent(buildRange(tabName, 'A1:O1'));
+  const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}?valueInputOption=RAW`;
@@ -769,7 +808,7 @@ async function checkMatchLogHeadersNeedInit(
   spreadsheetId: string,
   tabName = DEFAULT_MATCH_LOG_TAB_NAME,
 ): Promise<boolean> {
-  const range = encodeURIComponent(buildRange(tabName, 'A1:O1'));
+  const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}`;
@@ -777,8 +816,8 @@ async function checkMatchLogHeadersNeedInit(
   const firstRow = resp.values?.[0] ?? [];
   return (
     String(firstRow[0] ?? '').trim() !== MATCH_LOG_HEADERS[0] ||
-    String(firstRow[11] ?? '').trim() !== MATCH_LOG_HEADERS[11] ||
-    String(firstRow[12] ?? '').trim() !== MATCH_LOG_HEADERS[12]
+    String(firstRow[10] ?? '').trim() !== MATCH_LOG_HEADERS[10] ||
+    String(firstRow[11] ?? '').trim() !== MATCH_LOG_HEADERS[11]
   );
 }
 
@@ -794,7 +833,7 @@ export async function fetchAllSheetMatchLogs(
   const exists = (meta.sheets ?? []).some((s) => s.properties?.title?.trim() === tabName);
   if (!exists) return [];
 
-  const range = encodeURIComponent(buildRange(tabName, 'A2:O5000'));
+  const range = encodeURIComponent(buildRange(tabName, 'A2:N5000'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}`;
@@ -844,7 +883,7 @@ export async function upsertMatchLogsToSheet(
           existingEntry.isUltimatePunishment === Boolean(match.isUltimatePunishment);
         if (!unchanged) {
           const rowRange = encodeURIComponent(
-            buildRange(tabName, `A${existingEntry.rowIndex}:O${existingEntry.rowIndex}`),
+            buildRange(tabName, `A${existingEntry.rowIndex}:N${existingEntry.rowIndex}`),
           );
           const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
             spreadsheetId,
@@ -861,7 +900,7 @@ export async function upsertMatchLogsToSheet(
   }
 
   if (rowsToAppend.length > 0) {
-    const range = encodeURIComponent(buildRange(tabName, 'A1:O1'));
+    const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId,
     )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
@@ -886,6 +925,11 @@ export function mergeMatchLogs(
     for (const match of player.history ?? []) {
       const key = `${match.id}::${player.username.toLowerCase()}`;
       const existing = map.get(key);
+      const punishmentStatus = formatPunishmentStatus(
+        match.result,
+        match.bankruptPunished,
+        match.isUltimatePunishment,
+      );
       const localEntry: SheetMatchLogEntry = {
         matchId: match.id,
         recordedAt: match.recordedAt || match.timestamp,
@@ -899,7 +943,8 @@ export function mergeMatchLogs(
         result: match.result,
         bankruptPunished: match.bankruptPunished,
         isUltimatePunishment: Boolean(match.isUltimatePunishment),
-        spankDetail: formatSpankRelation(match.result, match.bankruptPunished, match.opponentName),
+        punishmentStatus,
+        spankDetail: formatSpankRelation(match.result, match.bankruptPunished, match.opponentName, match.isUltimatePunishment),
         cashAfter: Math.max(0, Math.round(match.cashAfter)),
         tauntComment: match.tauntComment,
         rowIndex: existing?.rowIndex,
@@ -1151,14 +1196,11 @@ export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
 
     if (data.action === 'upsertMatchLog' && data.matchId && data.username && Array.isArray(data.row)) {
       var logSheet = ss.getSheetByName('對戰與懲罰紀錄') || ss.insertSheet('對戰與懲罰紀錄');
-      var logHeaders = ['紀錄ID','對戰時間','玩家帳號','玩家暱稱','學歷','就學狀態','性別','對戰模式','對手名稱','勝負結果','是否破產懲罰','是否為終極懲罰','打屁股對象（懲罰明細）','結算後現金','對戰紀錄／嗆聲'];
-      if (logSheet.getLastRow() === 0 || String(logSheet.getRange(1, 12).getValue()).trim() !== '是否為終極懲罰') {
+      var logHeaders = ['紀錄ID','對戰時間','玩家帳號','玩家暱稱','學歷','就學狀態','性別','對戰模式','對手名稱','勝負結果','懲罰狀態','打屁股對象（懲罰明細）','結算後現金','對戰紀錄／嗆聲'];
+      if (logSheet.getLastRow() === 0 || String(logSheet.getRange(1, 11).getValue()).trim() !== '懲罰狀態') {
         logSheet.getRange(1, 1, 1, logHeaders.length).setValues([logHeaders]);
       }
       var logRow = data.row.slice(0);
-      if (logRow.length === 14) {
-        logRow = logRow.slice(0, 11).concat(['否'], logRow.slice(11));
-      }
       while (logRow.length < logHeaders.length) logRow.push('');
       if (logRow.length > logHeaders.length) logRow = logRow.slice(0, logHeaders.length);
 
