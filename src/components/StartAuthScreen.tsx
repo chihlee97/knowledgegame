@@ -97,6 +97,8 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
         totalLosses: 0,
         totalSpankedBoss: 0,
         totalSpankedByBoss: 0,
+        totalUltimateSpankedBoss: 0,
+        totalUltimateSpankedByBoss: 0,
         highestUnlockedStage: 1,
         bossCashMap: {},
         bossStats: {},

@@ -87,6 +87,7 @@ interface MatchRecord {
   opponentName: string;
   result: 'WIN' | 'LOSS' | 'TIE';
   bankruptPunished: boolean;
+  isUltimatePunishment?: boolean;
   cashAfter: number;
   tauntComment: string;
 }
@@ -151,6 +152,8 @@ const EMPTY_STATS: BossRecordStats = {
   losses: 0,
   spankedBoss: 0,
   spankedByBoss: 0,
+  ultimateSpankedBoss: 0,
+  ultimateSpankedByBoss: 0,
 };
 
 export default function App() {
@@ -208,6 +211,8 @@ export default function App() {
       totalLosses: agg.totalLosses,
       totalSpankedBoss: agg.totalSpankedBoss,
       totalSpankedByBoss: agg.totalSpankedByBoss,
+      totalUltimateSpankedBoss: agg.totalUltimateSpankedBoss,
+      totalUltimateSpankedByBoss: agg.totalUltimateSpankedByBoss,
       highestUnlockedStage: computeHighestUnlockedStage(bossStats),
     };
   }, [activeAccount, playerName, selectedProtagonistId, cash, bossCashMap, bossStats, history]);
@@ -391,10 +396,22 @@ export default function App() {
   );
 
   const recordBossOutcomeStats = useCallback(
-    (bossId: string, outcome: 'WIN' | 'LOSS' | 'TIE', bankruptPunished: boolean) => {
+    (
+      bossId: string,
+      outcome: 'WIN' | 'LOSS' | 'TIE',
+      bankruptPunished: boolean,
+      isUltimatePunishment = false,
+    ) => {
       if (outcome === 'TIE') return;
       setBossStats((prev) => {
-        const cur = prev[bossId] ?? { wins: 0, losses: 0, spankedBoss: 0, spankedByBoss: 0 };
+        const cur = prev[bossId] ?? {
+          wins: 0,
+          losses: 0,
+          spankedBoss: 0,
+          spankedByBoss: 0,
+          ultimateSpankedBoss: 0,
+          ultimateSpankedByBoss: 0,
+        };
         return {
           ...prev,
           [bossId]: {
@@ -402,6 +419,12 @@ export default function App() {
             losses: cur.losses + (outcome === 'LOSS' ? 1 : 0),
             spankedBoss: cur.spankedBoss + (outcome === 'WIN' && bankruptPunished ? 1 : 0),
             spankedByBoss: cur.spankedByBoss + (outcome === 'LOSS' && bankruptPunished ? 1 : 0),
+            ultimateSpankedBoss:
+              (cur.ultimateSpankedBoss ?? 0) +
+              (outcome === 'WIN' && bankruptPunished && isUltimatePunishment ? 1 : 0),
+            ultimateSpankedByBoss:
+              (cur.ultimateSpankedByBoss ?? 0) +
+              (outcome === 'LOSS' && bankruptPunished && isUltimatePunishment ? 1 : 0),
           },
         };
       });
@@ -578,6 +601,7 @@ export default function App() {
               opponentName: prev.opponentDisplayName,
               result: 'TIE',
               bankruptPunished: false,
+              isUltimatePunishment: false,
               cashAfter: refundedCash,
               tauntComment: tieTaunt,
             });
@@ -659,7 +683,8 @@ export default function App() {
         if (!bossRecordedRef.current) {
           const recId = `b_${Date.now()}`;
           bossRecordedRef.current = recId;
-          recordBossOutcomeStats(prev.boss.id, outcome, Boolean(postBankrupt));
+          const isUltimate = Boolean(postBankrupt && detail.isUltimateDefeat);
+          recordBossOutcomeStats(prev.boss.id, outcome, Boolean(postBankrupt), isUltimate);
           appendHistoryRecord({
             id: recId,
             timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
@@ -668,6 +693,7 @@ export default function App() {
             opponentName: prev.opponentDisplayName,
             result: outcome,
             bankruptPunished: Boolean(postBankrupt),
+            isUltimatePunishment: isUltimate,
             cashAfter: finalYouCash,
             tauntComment: authenticTaunt,
           });
@@ -950,6 +976,7 @@ export default function App() {
       const result: 'WIN' | 'LOSS' | 'TIE' =
         mpRoom.endReason === 'TIE' ? 'TIE' : mpRoom.winnerId === myClientId ? 'WIN' : 'LOSS';
       const isPunished = mpRoom.phase === 'PUNISHMENT';
+      const isUltimateMp = Boolean(isPunished && mpRoom.settlementDetail?.isUltimateDefeat);
       const autoTaunt = generateMultiplayerTaunt(
         selectedProtagonistId,
         result,
@@ -962,6 +989,10 @@ export default function App() {
           losses: prev.losses + (result === 'LOSS' ? 1 : 0),
           spankedBoss: prev.spankedBoss + (result === 'WIN' && isPunished ? 1 : 0),
           spankedByBoss: prev.spankedByBoss + (result === 'LOSS' && isPunished ? 1 : 0),
+          ultimateSpankedBoss:
+            (prev.ultimateSpankedBoss ?? 0) + (result === 'WIN' && isUltimateMp ? 1 : 0),
+          ultimateSpankedByBoss:
+            (prev.ultimateSpankedByBoss ?? 0) + (result === 'LOSS' && isUltimateMp ? 1 : 0),
         }));
       }
       const recId = `mp_${Date.now()}`;
@@ -974,6 +1005,7 @@ export default function App() {
         opponentName: opp.name,
         result,
         bankruptPunished: isPunished,
+        isUltimatePunishment: isUltimateMp,
         cashAfter: me?.cash ?? cash,
         tauntComment: autoTaunt,
       });
@@ -2392,6 +2424,7 @@ export default function App() {
                               {item.result === 'WIN'
                                 ? `· 打「${item.opponentName}」屁股`
                                 : `· 被「${item.opponentName}」打屁股`}
+                              {item.isUltimatePunishment ? '（終極懲罰）' : ''}
                             </span>
                           )}
                         </div>

@@ -30,6 +30,8 @@ interface GroupAgg {
   totalLosses: number;
   totalSpankedBoss: number;
   totalSpankedByBoss: number;
+  totalUltimateSpankedBoss: number;
+  totalUltimateSpankedByBoss: number;
   totalStage: number;
 }
 
@@ -43,6 +45,8 @@ function emptyAgg(): GroupAgg {
     totalLosses: 0,
     totalSpankedBoss: 0,
     totalSpankedByBoss: 0,
+    totalUltimateSpankedBoss: 0,
+    totalUltimateSpankedByBoss: 0,
     totalStage: 0,
   };
 }
@@ -56,6 +60,8 @@ function addPlayerToAgg(agg: GroupAgg, p: PlayerAccountRecord): void {
   agg.totalLosses += p.totalLosses;
   agg.totalSpankedBoss += p.totalSpankedBoss;
   agg.totalSpankedByBoss += p.totalSpankedByBoss;
+  agg.totalUltimateSpankedBoss += p.totalUltimateSpankedBoss ?? 0;
+  agg.totalUltimateSpankedByBoss += p.totalUltimateSpankedByBoss ?? 0;
   agg.totalStage += p.highestUnlockedStage;
 }
 
@@ -180,7 +186,15 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
             <span className="text-rose-400">挨 {summary.overall.totalSpankedByBoss}</span>
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            打對方屁股 / 被打屁股次數
+            含終極懲罰：打{' '}
+            <span className="font-mono-num font-bold text-amber-300">
+              {summary.overall.totalUltimateSpankedBoss}
+            </span>{' '}
+            / 遭{' '}
+            <span className="font-mono-num font-bold text-fuchsia-300">
+              {summary.overall.totalUltimateSpankedByBoss}
+            </span>{' '}
+            次
           </div>
         </div>
       </div>
@@ -358,6 +372,7 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                   <th className="py-2 px-2 font-bold">性別</th>
                   <th className="py-2 px-2 text-right font-bold">勝 / 敗（勝率）</th>
                   <th className="py-2 px-2 text-right font-bold">打 / 挨屁股</th>
+                  <th className="py-2 px-2 text-right font-bold">終極打 / 挨</th>
                   <th className="py-2 px-2 text-right font-bold">最高關卡</th>
                   <th className="py-2 pl-2 text-right font-bold">現金</th>
                 </tr>
@@ -391,6 +406,11 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                         <span className="text-emerald-400">{p.totalSpankedBoss}</span>
                         <span className="mx-1 text-slate-500">/</span>
                         <span className="text-rose-400">{p.totalSpankedByBoss}</span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num">
+                        <span className="text-amber-300">{p.totalUltimateSpankedBoss ?? 0}</span>
+                        <span className="mx-1 text-slate-500">/</span>
+                        <span className="text-fuchsia-300">{p.totalUltimateSpankedByBoss ?? 0}</span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num text-sky-300">
                         第 {p.highestUnlockedStage} 關
@@ -431,6 +451,7 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                   <th className="py-2 px-2 font-bold">玩家</th>
                   <th className="py-2 px-2 font-bold">對手（模式）</th>
                   <th className="py-2 px-2 font-bold">勝負</th>
+                  <th className="py-2 px-2 font-bold">是否為終極懲罰</th>
                   <th className="py-2 px-2 font-bold">被誰打屁股／打誰屁股</th>
                   <th className="py-2 px-2 text-right font-bold">結算現金</th>
                   <th className="py-2 pl-2 font-bold">紀錄／嗆聲</th>
@@ -462,6 +483,15 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                       >
                         {log.result === 'WIN' ? '勝' : log.result === 'LOSS' ? '敗' : '平手'}
                       </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      {log.isUltimatePunishment ? (
+                        <span className="inline-block rounded bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-black text-fuchsia-300">
+                          是（終極懲罰）
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">否</span>
+                      )}
                     </td>
                     <td className="py-2.5 px-2">
                       {log.bankruptPunished && log.result !== 'TIE' ? (

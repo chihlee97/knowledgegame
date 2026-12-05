@@ -190,7 +190,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       details: [
         { label: '試算表名稱', value: cleanTitle },
         { label: '工作表分頁', value: `玩家統計比較 ／ ${DEFAULT_MATCH_LOG_TAB_NAME}` },
-        { label: '包含欄位', value: '玩家比較欄位 ＋ 每次對戰對手、勝負、打／被誰打屁股明細、結算現金與嗆聲' },
+        { label: '包含欄位', value: '玩家比較欄位（含終極打／挨次數）＋ 每次對戰對手、勝負、是否為終極懲罰、打／被誰打屁股明細' },
       ],
       onConfirm: async () => {
         const freshToken = getCachedGoogleAccessToken();
@@ -251,7 +251,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       details: [
         { label: '玩家統計分頁', value: `${sheetInfo.title}（${sheetInfo.sheetName}）` },
         { label: '對戰明細分頁', value: `${DEFAULT_MATCH_LOG_TAB_NAME}（本機待寫入 ${localMatchCount} 筆對戰）` },
-        { label: '新增資訊', value: '每場對手名稱、勝負結果、打屁股對象（被誰打／打了誰）、結算現金' },
+        { label: '新增資訊', value: '每場對手名稱、勝負、是否為終極懲罰、打屁股對象（被誰打／打了誰）、結算現金' },
       ],
       onConfirm: async () => {
         const freshToken = getCachedGoogleAccessToken();

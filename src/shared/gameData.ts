@@ -46,6 +46,8 @@ export interface BossRecordStats {
   losses: number;
   spankedBoss: number;
   spankedByBoss: number;
+  ultimateSpankedBoss?: number;
+  ultimateSpankedByBoss?: number;
 }
 
 export interface SettlementDetail {
