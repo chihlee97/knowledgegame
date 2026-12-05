@@ -104,6 +104,9 @@ export interface SheetConnectionInfo {
   spreadsheetUrl: string;
 }
 
+export const ACTIVE_ACCOUNT_STORAGE_KEY = 'quiz_bankrupt_active_username_v1';
+export const LAST_USED_USERNAME_KEY = 'quiz_bankrupt_last_username_v1';
+
 // Clean human-readable spreadsheet columns for the owner (no password hashes).
 export const SHEET_HEADERS = [
   '帳號',
@@ -123,6 +126,7 @@ export const SHEET_HEADERS = [
   '最高突破關卡',
   '建立時間',
   '最後更新時間',
+  '安全驗證',
 ] as const;
 
 export const MATCH_LOG_HEADERS = [
@@ -659,7 +663,7 @@ export async function writeSheetHeaders(
   spreadsheetId: string,
   sheetName: string,
 ): Promise<void> {
-  const range = encodeURIComponent(buildRange(sheetName, 'A1:Q1'));
+  const range = encodeURIComponent(buildRange(sheetName, 'A1:R1'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}?valueInputOption=RAW`;
@@ -677,7 +681,7 @@ export async function checkHeadersNeedInit(
   spreadsheetId: string,
   sheetName: string,
 ): Promise<boolean> {
-  const range = encodeURIComponent(buildRange(sheetName, 'A1:Q1'));
+  const range = encodeURIComponent(buildRange(sheetName, 'A1:R1'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}`;
@@ -695,7 +699,7 @@ export async function fetchAllSheetPlayers(
   spreadsheetId: string,
   sheetName: string,
 ): Promise<PlayerAccountRecord[]> {
-  const range = encodeURIComponent(buildRange(sheetName, 'A2:Q5000'));
+  const range = encodeURIComponent(buildRange(sheetName, 'A2:R5000'));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId,
   )}/values/${range}`;
@@ -733,7 +737,7 @@ export async function upsertPlayersToSheet(
     const match = byUsername.get(player.username.toLowerCase());
     if (match?.rowIndex) {
       const rowRange = encodeURIComponent(
-        buildRange(sheetName, `A${match.rowIndex}:Q${match.rowIndex}`),
+        buildRange(sheetName, `A${match.rowIndex}:R${match.rowIndex}`),
       );
       const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
         spreadsheetId,
@@ -750,7 +754,7 @@ export async function upsertPlayersToSheet(
   }
 
   if (rowsToAppend.length > 0) {
-    const range = encodeURIComponent(buildRange(sheetName, 'A1:Q1'));
+    const range = encodeURIComponent(buildRange(sheetName, 'A1:R1'));
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId,
     )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
@@ -1078,6 +1082,9 @@ export function saveLocalAccounts(accounts: PlayerAccountRecord[]): void {
   }
 }
 
+export const DEFAULT_PLAYER_SYNC_URL =
+  'https://script.google.com/macros/s/AKfycbyrCAiM_RmyFDy5DyZGvBN5RGflig8lC8p3pFsbDV2VpqRCfryWEUGTXeL33RxbYkFc/exec';
+
 export function getPlayerSyncEndpoint(): string {
   const envUrl = (import.meta.env.VITE_PLAYER_SYNC_URL as string | undefined)?.trim();
   if (envUrl && /^https:\/\/script\.google\.com\//.test(envUrl)) {
@@ -1091,7 +1098,7 @@ export function getPlayerSyncEndpoint(): string {
   } catch {
     // Ignore storage errors
   }
-  return '';
+  return DEFAULT_PLAYER_SYNC_URL;
 }
 
 export function savePlayerSyncEndpoint(url: string): void {
@@ -1255,8 +1262,8 @@ function doPost(e) {
 
     if (data.action === 'upsertStats' && data.username && Array.isArray(data.row)) {
       var sheet = ss.getSheetByName('玩家統計比較') || ss.insertSheet('玩家統計比較');
-      var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','終極打屁股次數','被終極懲罰次數','最高突破關卡','建立時間','最後更新時間'];
-      if (sheet.getLastRow() === 0 || String(sheet.getRange(1, 13).getValue()).trim() !== '終極打屁股次數') {
+      var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','終極打屁股次數','被終極懲罰次數','最高突破關卡','建立時間','最後更新時間','安全驗證'];
+      if (sheet.getLastRow() === 0 || String(sheet.getRange(1, 18).getValue()).trim() !== '安全驗證') {
         sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       }
       var row = data.row.slice(0);

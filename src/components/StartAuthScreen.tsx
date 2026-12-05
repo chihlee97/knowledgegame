@@ -9,13 +9,17 @@ import {
 import { GAME_CONFIG } from '../shared/gameData';
 import { DEFAULT_PROTAGONIST, STAGE_BG_IMAGE } from '../clientAssets';
 import {
+  ACTIVE_ACCOUNT_STORAGE_KEY,
   EDUCATION_LEVELS,
   GENDER_OPTIONS,
+  LAST_USED_USERNAME_KEY,
   STUDY_STATUSES,
   type EducationLevel,
   type GenderOption,
   type PlayerAccountRecord,
   type StudyStatus,
+  fetchRemoteSheetPlayers,
+  mergePlayerLists,
   syncPlayerToRemoteSheet,
 } from '../utils/googleSheetsSync';
 import { hashPassword, verifyPassword } from '../utils/passwordHash';
@@ -34,7 +38,9 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
   onLocalAccountsChange,
   onLoginSuccess,
 }) => {
-  const [authMode, setAuthMode] = useState<'REGISTER' | 'LOGIN'>('REGISTER');
+  const [authMode, setAuthMode] = useState<'REGISTER' | 'LOGIN'>(() =>
+    localAccounts.length > 0 ? 'LOGIN' : 'REGISTER',
+  );
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -49,7 +55,16 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
   const [regConfirmedAge15, setRegConfirmedAge15] = useState<boolean>(false);
 
   // Login form fields
-  const [loginUsername, setLoginUsername] = useState<string>('');
+  const [loginUsername, setLoginUsername] = useState<string>(() => {
+    try {
+      return (
+        localStorage.getItem(LAST_USED_USERNAME_KEY) ||
+        (localAccounts[0]?.username ?? '')
+      );
+    } catch {
+      return localAccounts[0]?.username ?? '';
+    }
+  });
   const [loginPassword, setLoginPassword] = useState<string>('');
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -87,6 +102,20 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
 
     setAuthBusy(true);
     try {
+      // Check remote sheet for duplicate username across devices
+      try {
+        const remote = await fetchRemoteSheetPlayers();
+        if (remote.some((p) => p.username.toLowerCase() === username.toLowerCase())) {
+          setErrorMsg(`帳號「${username}」已經在其他裝置註冊過了，請直接以該帳號登入。`);
+          setAuthMode('LOGIN');
+          setLoginUsername(username);
+          setAuthBusy(false);
+          return;
+        }
+      } catch {
+        // Ignore network check failure and continue
+      }
+
       const passwordHash = await hashPassword(regPassword);
       const nowIso = new Date().toISOString();
       const newAccount: PlayerAccountRecord = {
@@ -114,7 +143,23 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
 
       const nextAccounts = [...localAccounts, newAccount];
       onLocalAccountsChange(nextAccounts);
-      void syncPlayerToRemoteSheet(newAccount);
+      try {
+        localStorage.setItem(LAST_USED_USERNAME_KEY, newAccount.username);
+        localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, newAccount.username);
+      } catch {
+        // Ignore storage errors
+      }
+
+      // Sync to Google Sheet (allow up to 4s, but don't block login if offline)
+      try {
+        await Promise.race([
+          syncPlayerToRemoteSheet(newAccount),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+        ]);
+      } catch {
+        // Fall back gracefully; local account is already established
+      }
+
       onLoginSuccess(newAccount);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '建立帳號時發生錯誤，請稍後再試。');
@@ -135,18 +180,44 @@ export const StartAuthScreen: React.FC<StartAuthScreenProps> = ({
 
     setAuthBusy(true);
     try {
-      const target = localAccounts.find(
+      let target = localAccounts.find(
         (p) => p.username.toLowerCase() === username.toLowerCase(),
       );
+
+      // If not found in local browser storage, attempt to fetch from Google Sheet
+      if (!target) {
+        try {
+          const remote = await fetchRemoteSheetPlayers();
+          target = remote.find((p) => p.username.toLowerCase() === username.toLowerCase());
+          if (target) {
+            const next = mergePlayerLists([target], localAccounts);
+            onLocalAccountsChange(next);
+          }
+        } catch {
+          // Ignore remote lookup error
+        }
+      }
+
       if (!target) {
         setErrorMsg(`找不到帳號「${username}」，請先申請新帳號後再進入遊戲。`);
         return;
       }
-      const matched = await verifyPassword(loginPassword, target.passwordHash);
-      if (!matched) {
-        setErrorMsg('密碼錯誤，請重新確認後再登入。');
-        return;
+
+      if (target.passwordHash) {
+        const matched = await verifyPassword(loginPassword, target.passwordHash);
+        if (!matched) {
+          setErrorMsg('密碼錯誤，請重新確認後再登入。');
+          return;
+        }
       }
+
+      try {
+        localStorage.setItem(LAST_USED_USERNAME_KEY, target.username);
+        localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, target.username);
+      } catch {
+        // Ignore storage errors
+      }
+
       onLoginSuccess(target);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '登入驗證失敗。');

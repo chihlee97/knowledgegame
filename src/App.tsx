@@ -66,6 +66,8 @@ import {
   type PlayerAccountRecord,
   type SheetConnectionInfo,
   type SheetMatchLogEntry,
+  ACTIVE_ACCOUNT_STORAGE_KEY,
+  LAST_USED_USERNAME_KEY,
   computeAggregateStats,
   computeHighestUnlockedStage,
   fetchRemoteSheetPlayers,
@@ -160,13 +162,104 @@ const EMPTY_STATS: BossRecordStats = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('BOSS');
-  const [selectedProtagonistId, setSelectedProtagonistId] = useState<string>(DEFAULT_PROTAGONIST.id);
-  const [playerName, setPlayerName] = useState<string>(DEFAULT_PROTAGONIST.name);
-  const [cash, setCash] = useState<number>(GAME_CONFIG.INITIAL_CASH);
-  const [bossCashMap, setBossCashMap] = useState<Record<string, number>>({});
-  const [bossStats, setBossStats] = useState<Record<string, BossRecordStats>>({});
+  const [localAccounts, setLocalAccounts] = useState<PlayerAccountRecord[]>(() =>
+    loadLocalAccounts(),
+  );
+
+  const [activeAccount, setActiveAccount] = useState<PlayerAccountRecord | null>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (!savedUser) return null;
+      const accounts = loadLocalAccounts();
+      return accounts.find((a) => a.username.toLowerCase() === savedUser) ?? null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [selectedProtagonistId, setSelectedProtagonistId] = useState<string>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found?.selectedProtagonistId) {
+          return getProtagonistById(found.selectedProtagonistId).id;
+        }
+      }
+    } catch {}
+    return DEFAULT_PROTAGONIST.id;
+  });
+
+  const [playerName, setPlayerName] = useState<string>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found?.nickname?.trim()) {
+          return found.nickname.trim();
+        }
+        if (found?.username) {
+          return found.username;
+        }
+      }
+    } catch {}
+    return DEFAULT_PROTAGONIST.name;
+  });
+
+  const [cash, setCash] = useState<number>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found && typeof found.cash === 'number' && Number.isFinite(found.cash)) {
+          return Math.max(0, Math.round(found.cash));
+        }
+      }
+    } catch {}
+    return GAME_CONFIG.INITIAL_CASH;
+  });
+
+  const [bossCashMap, setBossCashMap] = useState<Record<string, number>>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found?.bossCashMap) return found.bossCashMap;
+      }
+    } catch {}
+    return {};
+  });
+
+  const [bossStats, setBossStats] = useState<Record<string, BossRecordStats>>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found?.bossStats) return found.bossStats;
+      }
+    } catch {}
+    return {};
+  });
+
   const [mpStats, setMpStats] = useState<BossRecordStats>(EMPTY_STATS);
-  const [history, setHistory] = useState<MatchRecord[]>([]);
+
+  const [history, setHistory] = useState<MatchRecord[]>(() => {
+    try {
+      const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+      if (savedUser) {
+        const accounts = loadLocalAccounts();
+        const found = accounts.find((a) => a.username.toLowerCase() === savedUser);
+        if (found?.history) return found.history;
+      }
+    } catch {}
+    return [];
+  });
+
   const [galleryUnlocked, setGalleryUnlocked] = useState<boolean>(false);
   const [assetOverrides, setAssetOverrides] = useState<AllAssetOverrides>({});
   const [muted, setMuted] = useState<boolean>(false);
@@ -174,10 +267,6 @@ export default function App() {
   const [resetToast, setResetToast] = useState<boolean>(false);
 
   // Player account & Admin-only portal states
-  const [activeAccount, setActiveAccount] = useState<PlayerAccountRecord | null>(null);
-  const [localAccounts, setLocalAccounts] = useState<PlayerAccountRecord[]>(() =>
-    loadLocalAccounts(),
-  );
   const [adminPortalOpen, setAdminPortalOpen] = useState<boolean>(false);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [hasGoogleToken, setHasGoogleToken] = useState<boolean>(false);
@@ -246,12 +335,44 @@ export default function App() {
             saveLocalAccounts(merged);
             return merged;
           });
+
+          try {
+            const savedUser = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim()?.toLowerCase();
+            if (savedUser) {
+              setActiveAccount((curr) => {
+                if (curr) {
+                  const remoteMatch = remotePlayers.find(
+                    (p) => p.username.toLowerCase() === savedUser,
+                  );
+                  if (remoteMatch && remoteMatch.updatedAt > curr.updatedAt) {
+                    return { ...curr, ...remoteMatch };
+                  }
+                  return curr;
+                }
+                const found = remotePlayers.find(
+                  (p) => p.username.toLowerCase() === savedUser,
+                );
+                if (found) {
+                  skipNextSaveRef.current = true;
+                  setSelectedProtagonistId(getProtagonistById(found.selectedProtagonistId).id);
+                  setPlayerName(found.nickname || found.username);
+                  setCash(found.cash);
+                  setBossCashMap(found.bossCashMap ?? {});
+                  setBossStats(found.bossStats ?? {});
+                  setHistory(found.history ?? []);
+                  return found;
+                }
+                return null;
+              });
+            }
+          } catch {}
         }
       })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
+    if (activeAccount) return;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -1247,6 +1368,12 @@ export default function App() {
     lastSyncedMatchSigRef.current = firstMatch
       ? `${firstMatch.id}::${firstMatch.tauntComment}`
       : '';
+    try {
+      localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, account.username);
+      localStorage.setItem(LAST_USED_USERNAME_KEY, account.username);
+    } catch {
+      // Ignore storage errors
+    }
     setActiveAccount(account);
     setSelectedProtagonistId(getProtagonistById(account.selectedProtagonistId).id);
     setPlayerName(account.nickname || account.username);
@@ -1258,6 +1385,11 @@ export default function App() {
   }, []);
 
   const handleLogoutAccount = useCallback(() => {
+    try {
+      localStorage.removeItem(ACTIVE_ACCOUNT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     if (liveActiveAccount) {
       const flushRecord: PlayerAccountRecord = {
         ...liveActiveAccount,
