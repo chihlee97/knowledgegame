@@ -127,7 +127,7 @@ export const PROTAGONIST_ROLES: ProtagonistRole[] = [
       cy: 215,
     },
     specialPunish: {
-      image: '/src/assets/images/protag_6_punish_rear_1796461557916.jpg',
+      image: '/src/assets/images/protag_6_punish_rear_new.jpg',
       cx: 132,
       cy: 215,
     },
