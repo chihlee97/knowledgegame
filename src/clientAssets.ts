@@ -1,4 +1,12 @@
-export const STAGE_BG_IMAGE = '/src/assets/images/quiz_stage_bg_1796405848430.jpg';
+const BASE_PREFIX = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+
+export function resolveAssetPath(url: string): string {
+  if (!url) return url;
+  if (!url.startsWith('/src/assets/')) return url;
+  return BASE_PREFIX ? `${BASE_PREFIX}${url}` : url;
+}
+
+export const STAGE_BG_IMAGE = resolveAssetPath('/src/assets/images/quiz_stage_bg_1796405848430.jpg');
 
 export interface RearPunishAsset {
   image: string;
@@ -125,6 +133,13 @@ export const PROTAGONIST_ROLES: ProtagonistRole[] = [
     },
   },
 ];
+
+for (const role of PROTAGONIST_ROLES) {
+  role.avatar = resolveAssetPath(role.avatar);
+  role.awkwardAvatar = resolveAssetPath(role.awkwardAvatar);
+  role.rearPunish.image = resolveAssetPath(role.rearPunish.image);
+  role.specialPunish.image = resolveAssetPath(role.specialPunish.image);
+}
 
 export const DEFAULT_PROTAGONIST = PROTAGONIST_ROLES[0];
 
@@ -384,3 +399,24 @@ export const CHARACTER_IMAGE_PRESETS: Record<string, GalleryPresetImage[]> = {
 export const SHARED_ARCHIVE_IMAGES: GalleryPresetImage[] = [
   { label: '超級智慧王主舞台背景', url: '/src/assets/images/quiz_stage_bg_1796405848430.jpg' },
 ];
+
+for (const key of Object.keys(BOSS_AVATAR_MAP)) {
+  BOSS_AVATAR_MAP[key] = resolveAssetPath(BOSS_AVATAR_MAP[key]);
+}
+for (const key of Object.keys(BOSS_AWKWARD_MAP)) {
+  BOSS_AWKWARD_MAP[key] = resolveAssetPath(BOSS_AWKWARD_MAP[key]);
+}
+for (const key of Object.keys(BOSS_PUNISH_REAR_MAP)) {
+  BOSS_PUNISH_REAR_MAP[key].image = resolveAssetPath(BOSS_PUNISH_REAR_MAP[key].image);
+}
+for (const key of Object.keys(BOSS_SPECIAL_PUNISH_MAP)) {
+  BOSS_SPECIAL_PUNISH_MAP[key].image = resolveAssetPath(BOSS_SPECIAL_PUNISH_MAP[key].image);
+}
+for (const list of Object.values(CHARACTER_IMAGE_PRESETS)) {
+  for (const item of list) {
+    item.url = resolveAssetPath(item.url);
+  }
+}
+for (const item of SHARED_ARCHIVE_IMAGES) {
+  item.url = resolveAssetPath(item.url);
+}

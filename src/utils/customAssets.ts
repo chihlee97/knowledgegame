@@ -3,6 +3,7 @@ import {
   BOSS_AWKWARD_MAP,
   BOSS_PUNISH_REAR_MAP,
   BOSS_SPECIAL_PUNISH_MAP,
+  resolveAssetPath,
   type ProtagonistRole,
   type RearPunishAsset,
 } from '../clientAssets';
@@ -102,7 +103,8 @@ export async function loadAllAssetOverrides(): Promise<AllAssetOverrides> {
   const idbData = await loadIndexedDbOverrides();
   try {
     const resp = await fetch('/api/gallery-overrides');
-    if (resp.ok) {
+    const contentType = resp.headers.get('content-type') || '';
+    if (resp.ok && contentType.includes('application/json')) {
       const body = (await resp.json()) as {
         initialized?: boolean;
         overrides?: AllAssetOverrides;
@@ -224,10 +226,10 @@ export function resolveProtagonistWithOverrides(
   const punishOv = charOv?.PUNISH;
   const specialOv = charOv?.SPECIAL_PUNISH;
 
-  const avatar = avatarOv?.image || role.avatar;
-  const awkwardAvatar = awkwardOv?.image || role.awkwardAvatar;
-  const rearImage = punishOv?.image || role.rearPunish.image;
-  const specialImage = specialOv?.image || role.specialPunish.image;
+  const avatar = resolveAssetPath(avatarOv?.image || role.avatar);
+  const awkwardAvatar = resolveAssetPath(awkwardOv?.image || role.awkwardAvatar);
+  const rearImage = resolveAssetPath(punishOv?.image || role.rearPunish.image);
+  const specialImage = resolveAssetPath(specialOv?.image || role.specialPunish.image);
   const autoZoomAwkward =
     !awkwardOv?.zoom && (awkwardAvatar === rearImage || awkwardAvatar === avatar) ? '150' : '100';
 
@@ -276,10 +278,10 @@ export function resolveBossAssetsWithOverrides(
   const defaultRear = BOSS_PUNISH_REAR_MAP[bossId] ?? { image: defaultAwkward, cx: 150, cy: 260 };
   const defaultSpecial = BOSS_SPECIAL_PUNISH_MAP[bossId] ?? defaultRear;
 
-  const avatar = avatarOv?.image || defaultAvatar;
-  const awkwardAvatar = awkwardOv?.image || defaultAwkward;
-  const rearImage = punishOv?.image || defaultRear.image;
-  const specialImage = specialOv?.image || defaultSpecial.image;
+  const avatar = resolveAssetPath(avatarOv?.image || defaultAvatar);
+  const awkwardAvatar = resolveAssetPath(awkwardOv?.image || defaultAwkward);
+  const rearImage = resolveAssetPath(punishOv?.image || defaultRear.image);
+  const specialImage = resolveAssetPath(specialOv?.image || defaultSpecial.image);
   const autoZoomAwkward =
     !awkwardOv?.zoom &&
     (awkwardAvatar === avatar || awkwardAvatar === rearImage || awkwardAvatar === specialImage)
