@@ -86,7 +86,7 @@ export const PROTAGONIST_ROLES: ProtagonistRole[] = [
     name: '日向陽葵',
     tagline: '開朗活力',
     avatar: '/src/assets/images/protag_4_blonde_1796411375068.jpg',
-    awkwardAvatar: '/src/assets/images/protag_4_blonde_1796411375068.jpg',
+    awkwardAvatar: '/src/assets/images/punish_rear_protag4_1796411376689.jpg',
     rearPunish: {
       image: '/src/assets/images/punish_rear_protag4_1796411376689.jpg',
       cx: 150,
