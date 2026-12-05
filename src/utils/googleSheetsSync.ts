@@ -14,6 +14,7 @@ import { getProtagonistById } from '../clientAssets';
 
 export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 export const DEFAULT_SHEET_TAB_NAME = '玩家統計比較';
+export const DEFAULT_MATCH_LOG_TAB_NAME = '對戰與懲罰紀錄';
 export const SHEET_LINK_STORAGE_KEY = 'quiz_bankrupt_sheet_link_v1';
 export const LOCAL_ACCOUNTS_STORAGE_KEY = 'quiz_bankrupt_local_accounts_v1';
 export const PLAYER_SYNC_URL_STORAGE_KEY = 'quiz_bankrupt_apps_script_url_v1';
@@ -40,12 +41,31 @@ export type GenderOption = (typeof GENDER_OPTIONS)[number];
 export interface SheetMatchRecord {
   id: string;
   timestamp: string;
+  recordedAt?: string;
   mode: '關主挑戰' | '真人連線';
   opponentName: string;
   result: 'WIN' | 'LOSS' | 'TIE';
   bankruptPunished: boolean;
   cashAfter: number;
   tauntComment: string;
+}
+
+export interface SheetMatchLogEntry {
+  matchId: string;
+  recordedAt: string;
+  username: string;
+  nickname: string;
+  educationLevel: EducationLevel;
+  studyStatus: StudyStatus;
+  gender: GenderOption;
+  mode: '關主挑戰' | '真人連線';
+  opponentName: string;
+  result: 'WIN' | 'LOSS' | 'TIE';
+  bankruptPunished: boolean;
+  spankDetail: string;
+  cashAfter: number;
+  tauntComment: string;
+  rowIndex?: number;
 }
 
 export interface PlayerAccountRecord {
@@ -94,6 +114,23 @@ export const SHEET_HEADERS = [
   '最高突破關卡',
   '建立時間',
   '最後更新時間',
+] as const;
+
+export const MATCH_LOG_HEADERS = [
+  '紀錄ID',
+  '對戰時間',
+  '玩家帳號',
+  '玩家暱稱',
+  '學歷',
+  '就學狀態',
+  '性別',
+  '對戰模式',
+  '對手名稱',
+  '勝負結果',
+  '是否破產懲罰',
+  '打屁股對象（懲罰明細）',
+  '結算後現金',
+  '對戰紀錄／嗆聲',
 ] as const;
 
 // OAuth access token is kept strictly in JS memory (never localStorage/sessionStorage).
@@ -406,6 +443,91 @@ export async function getSpreadsheetMetadata(
   };
 }
 
+export function formatSpankRelation(
+  result: 'WIN' | 'LOSS' | 'TIE',
+  bankruptPunished: boolean,
+  opponentName: string,
+): string {
+  if (!bankruptPunished || result === 'TIE') return '無懲罰';
+  const cleanOpp = opponentName.trim() || '對手';
+  return result === 'LOSS' ? `被「${cleanOpp}」打屁股` : `打「${cleanOpp}」屁股`;
+}
+
+function formatResultLabel(result: 'WIN' | 'LOSS' | 'TIE'): string {
+  if (result === 'WIN') return '勝';
+  if (result === 'LOSS') return '敗';
+  return '平手';
+}
+
+function parseResultLabel(raw: string): 'WIN' | 'LOSS' | 'TIE' {
+  const val = raw.trim();
+  if (val === '勝' || val === 'WIN') return 'WIN';
+  if (val === '敗' || val === 'LOSS') return 'LOSS';
+  return 'TIE';
+}
+
+export function serializeMatchLogToRow(
+  account: Pick<
+    PlayerAccountRecord,
+    'username' | 'nickname' | 'educationLevel' | 'studyStatus' | 'gender'
+  >,
+  match: SheetMatchRecord,
+): (string | number)[] {
+  const spankDetail = formatSpankRelation(
+    match.result,
+    match.bankruptPunished,
+    match.opponentName,
+  );
+  return [
+    sanitizeSheetCellText(match.id),
+    sanitizeSheetCellText(match.recordedAt || match.timestamp),
+    sanitizeSheetCellText(account.username),
+    sanitizeSheetCellText(account.nickname),
+    account.educationLevel,
+    account.studyStatus,
+    account.gender,
+    match.mode,
+    sanitizeSheetCellText(match.opponentName),
+    formatResultLabel(match.result),
+    match.bankruptPunished ? '是' : '否',
+    sanitizeSheetCellText(spankDetail),
+    Math.max(0, Math.round(match.cashAfter)),
+    sanitizeSheetCellText(match.tauntComment),
+  ];
+}
+
+function parseMatchLogRow(row: unknown[], rowIndex: number): SheetMatchLogEntry | null {
+  const matchId = String(row[0] ?? '').trim();
+  const username = String(row[2] ?? '').trim();
+  if (!matchId || !username) return null;
+
+  const result = parseResultLabel(String(row[9] ?? ''));
+  const bankruptPunished = String(row[10] ?? '').trim() === '是';
+  const opponentName = String(row[8] ?? '').trim() || '對手';
+  const spankDetail =
+    String(row[11] ?? '').trim() ||
+    formatSpankRelation(result, bankruptPunished, opponentName);
+  const parsedCash = Number(row[12]);
+
+  return {
+    matchId,
+    recordedAt: String(row[1] ?? '').trim(),
+    username,
+    nickname: String(row[3] ?? username).trim() || username,
+    educationLevel: normalizeEducationLevel(String(row[4] ?? '')),
+    studyStatus: normalizeStudyStatus(String(row[5] ?? '')),
+    gender: normalizeGender(String(row[6] ?? '')),
+    mode: String(row[7] ?? '').trim() === '真人連線' ? '真人連線' : '關主挑戰',
+    opponentName,
+    result,
+    bankruptPunished,
+    spankDetail,
+    cashAfter: Number.isFinite(parsedCash) ? Math.max(0, Math.round(parsedCash)) : 0,
+    tauntComment: String(row[13] ?? '').trim(),
+    rowIndex,
+  };
+}
+
 export async function createStatsSpreadsheet(
   token: string,
   title: string,
@@ -426,12 +548,18 @@ export async function createStatsSpreadsheet(
             title: DEFAULT_SHEET_TAB_NAME,
           },
         },
+        {
+          properties: {
+            title: DEFAULT_MATCH_LOG_TAB_NAME,
+          },
+        },
       ],
     }),
   });
 
   const spreadsheetId = created.spreadsheetId;
   await writeSheetHeaders(token, spreadsheetId, DEFAULT_SHEET_TAB_NAME);
+  await writeMatchLogHeaders(token, spreadsheetId, DEFAULT_MATCH_LOG_TAB_NAME);
 
   return {
     spreadsheetId,
@@ -548,6 +676,198 @@ export async function upsertPlayersToSheet(
   }
 
   return fetchAllSheetPlayers(token, spreadsheetId, sheetName);
+}
+
+async function ensureMatchLogTabExists(
+  token: string,
+  spreadsheetId: string,
+  tabName = DEFAULT_MATCH_LOG_TAB_NAME,
+): Promise<void> {
+  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId,
+  )}?fields=sheets.properties.title`;
+  const meta = await sheetsFetch<SpreadsheetMetadataResponse>(metaUrl, token);
+  const exists = (meta.sheets ?? []).some((s) => s.properties?.title?.trim() === tabName);
+  if (!exists) {
+    const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId,
+    )}:batchUpdate`;
+    await sheetsFetch(batchUrl, token, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [{ addSheet: { properties: { title: tabName } } }],
+      }),
+    });
+  }
+}
+
+export async function writeMatchLogHeaders(
+  token: string,
+  spreadsheetId: string,
+  tabName = DEFAULT_MATCH_LOG_TAB_NAME,
+): Promise<void> {
+  const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId,
+  )}/values/${range}?valueInputOption=RAW`;
+
+  await sheetsFetch(url, token, {
+    method: 'PUT',
+    body: JSON.stringify({
+      values: [[...MATCH_LOG_HEADERS]],
+    }),
+  });
+}
+
+async function checkMatchLogHeadersNeedInit(
+  token: string,
+  spreadsheetId: string,
+  tabName = DEFAULT_MATCH_LOG_TAB_NAME,
+): Promise<boolean> {
+  const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId,
+  )}/values/${range}`;
+  const resp = await sheetsFetch<{ values?: unknown[][] }>(url, token);
+  const firstRow = resp.values?.[0] ?? [];
+  return (
+    String(firstRow[0] ?? '').trim() !== MATCH_LOG_HEADERS[0] ||
+    String(firstRow[11] ?? '').trim() !== MATCH_LOG_HEADERS[11]
+  );
+}
+
+export async function fetchAllSheetMatchLogs(
+  token: string,
+  spreadsheetId: string,
+  tabName = DEFAULT_MATCH_LOG_TAB_NAME,
+): Promise<SheetMatchLogEntry[]> {
+  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId,
+  )}?fields=sheets.properties.title`;
+  const meta = await sheetsFetch<SpreadsheetMetadataResponse>(metaUrl, token);
+  const exists = (meta.sheets ?? []).some((s) => s.properties?.title?.trim() === tabName);
+  if (!exists) return [];
+
+  const range = encodeURIComponent(buildRange(tabName, 'A2:N5000'));
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId,
+  )}/values/${range}`;
+  const resp = await sheetsFetch<{ values?: unknown[][] }>(url, token);
+  const rows = resp.values ?? [];
+  const entries: SheetMatchLogEntry[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const parsed = parseMatchLogRow(rows[i], i + 2);
+    if (parsed) entries.push(parsed);
+  }
+  return entries;
+}
+
+export async function upsertMatchLogsToSheet(
+  token: string,
+  spreadsheetId: string,
+  players: PlayerAccountRecord[],
+  tabName = DEFAULT_MATCH_LOG_TAB_NAME,
+): Promise<SheetMatchLogEntry[]> {
+  await ensureMatchLogTabExists(token, spreadsheetId, tabName);
+  const needHeaders = await checkMatchLogHeadersNeedInit(token, spreadsheetId, tabName);
+  if (needHeaders) {
+    await writeMatchLogHeaders(token, spreadsheetId, tabName);
+  }
+
+  const existing = await fetchAllSheetMatchLogs(token, spreadsheetId, tabName);
+  const byKey = new Map<string, SheetMatchLogEntry>();
+  for (const entry of existing) {
+    byKey.set(`${entry.matchId}::${entry.username.toLowerCase()}`, entry);
+  }
+
+  const rowsToAppend: (string | number)[][] = [];
+  const seenKeys = new Set<string>();
+
+  for (const player of players) {
+    for (const match of player.history ?? []) {
+      const key = `${match.id}::${player.username.toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const serialized = serializeMatchLogToRow(player, match);
+      const existingEntry = byKey.get(key);
+      if (existingEntry?.rowIndex) {
+        const unchanged =
+          existingEntry.tauntComment === match.tauntComment &&
+          existingEntry.cashAfter === Math.max(0, Math.round(match.cashAfter));
+        if (!unchanged) {
+          const rowRange = encodeURIComponent(
+            buildRange(tabName, `A${existingEntry.rowIndex}:N${existingEntry.rowIndex}`),
+          );
+          const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+            spreadsheetId,
+          )}/values/${rowRange}?valueInputOption=RAW`;
+          await sheetsFetch(url, token, {
+            method: 'PUT',
+            body: JSON.stringify({ values: [serialized] }),
+          });
+        }
+      } else {
+        rowsToAppend.push(serialized);
+      }
+    }
+  }
+
+  if (rowsToAppend.length > 0) {
+    const range = encodeURIComponent(buildRange(tabName, 'A1:N1'));
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId,
+    )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+    await sheetsFetch(url, token, {
+      method: 'POST',
+      body: JSON.stringify({ values: rowsToAppend }),
+    });
+  }
+
+  return fetchAllSheetMatchLogs(token, spreadsheetId, tabName);
+}
+
+export function mergeMatchLogs(
+  sheetLogs: SheetMatchLogEntry[],
+  localPlayers: PlayerAccountRecord[],
+): SheetMatchLogEntry[] {
+  const map = new Map<string, SheetMatchLogEntry>();
+  for (const item of sheetLogs) {
+    map.set(`${item.matchId}::${item.username.toLowerCase()}`, item);
+  }
+  for (const player of localPlayers) {
+    for (const match of player.history ?? []) {
+      const key = `${match.id}::${player.username.toLowerCase()}`;
+      const existing = map.get(key);
+      const localEntry: SheetMatchLogEntry = {
+        matchId: match.id,
+        recordedAt: match.recordedAt || match.timestamp,
+        username: player.username,
+        nickname: player.nickname,
+        educationLevel: player.educationLevel,
+        studyStatus: player.studyStatus,
+        gender: player.gender,
+        mode: match.mode,
+        opponentName: match.opponentName,
+        result: match.result,
+        bankruptPunished: match.bankruptPunished,
+        spankDetail: formatSpankRelation(match.result, match.bankruptPunished, match.opponentName),
+        cashAfter: Math.max(0, Math.round(match.cashAfter)),
+        tauntComment: match.tauntComment,
+        rowIndex: existing?.rowIndex,
+      };
+      if (!existing || (localEntry.tauntComment && localEntry.tauntComment !== existing.tauntComment)) {
+        map.set(key, localEntry);
+      }
+    }
+  }
+  const extractOrderTs = (entry: SheetMatchLogEntry): number => {
+    const idDigits = entry.matchId.match(/_(\d{10,})/);
+    if (idDigits?.[1]) return Number(idDigits[1]);
+    const parsed = Date.parse(entry.recordedAt);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  return Array.from(map.values()).sort((a, b) => extractOrderTs(b) - extractOrderTs(a));
 }
 
 export function exportPlayersToCsv(players: PlayerAccountRecord[], filenamePrefix = '超級智慧王_玩家統計'): void {
@@ -699,6 +1019,7 @@ export async function syncPlayerToRemoteSheet(
     await fetch(endpoint, {
       method: 'POST',
       mode: 'no-cors',
+      keepalive: true,
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
@@ -713,29 +1034,83 @@ export async function syncPlayerToRemoteSheet(
   }
 }
 
+export async function syncMatchLogToRemoteSheet(
+  account: PlayerAccountRecord,
+  match: SheetMatchRecord,
+): Promise<void> {
+  const endpoint = getPlayerSyncEndpoint();
+  if (!endpoint) return;
+  try {
+    const row = serializeMatchLogToRow(account, match);
+    await fetch(endpoint, {
+      method: 'POST',
+      mode: 'no-cors',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'upsertMatchLog',
+        matchId: match.id,
+        username: account.username,
+        row,
+      }),
+    });
+  } catch {
+    // Fail silently so gameplay is never interrupted
+  }
+}
+
 export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   var data = JSON.parse(e.postData.contents);
-  if (data.action !== 'upsertStats' || !data.username || !Array.isArray(data.row)) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false }))
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  if (data.action === 'upsertStats' && data.username && Array.isArray(data.row)) {
+    var sheet = ss.getSheetByName('玩家統計比較') || ss.insertSheet('玩家統計比較');
+    var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','最高突破關卡','建立時間','最後更新時間'];
+    if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+    var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
+    var targetRow = -1;
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][0]).toLowerCase() === String(data.username).toLowerCase()) {
+        targetRow = i + 1;
+        break;
+      }
+    }
+    if (targetRow > 0) {
+      sheet.getRange(targetRow, 1, 1, headers.length).setValues([data.row]);
+    } else {
+      sheet.appendRow(data.row);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true }))
       .setMimeType(ContentService.MimeType.JSON);
   }
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('玩家統計比較') || ss.insertSheet('玩家統計比較');
-  var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','最高突破關卡','建立時間','最後更新時間'];
-  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
-  var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
-  var targetRow = -1;
-  for (var i = 1; i < values.length; i++) {
-    if (String(values[i][0]).toLowerCase() === String(data.username).toLowerCase()) {
-      targetRow = i + 1;
-      break;
+
+  if (data.action === 'upsertMatchLog' && data.matchId && data.username && Array.isArray(data.row)) {
+    var logSheet = ss.getSheetByName('對戰與懲罰紀錄') || ss.insertSheet('對戰與懲罰紀錄');
+    var logHeaders = ['紀錄ID','對戰時間','玩家帳號','玩家暱稱','學歷','就學狀態','性別','對戰模式','對手名稱','勝負結果','是否破產懲罰','打屁股對象（懲罰明細）','結算後現金','對戰紀錄／嗆聲'];
+    if (logSheet.getLastRow() === 0) logSheet.appendRow(logHeaders);
+    var lastRow = Math.max(1, logSheet.getLastRow());
+    var idAndUsers = logSheet.getRange(1, 1, lastRow, 3).getValues();
+    var matchRow = -1;
+    for (var j = 1; j < idAndUsers.length; j++) {
+      if (
+        String(idAndUsers[j][0]) === String(data.matchId) &&
+        String(idAndUsers[j][2]).toLowerCase() === String(data.username).toLowerCase()
+      ) {
+        matchRow = j + 1;
+        break;
+      }
     }
+    if (matchRow > 0) {
+      logSheet.getRange(matchRow, 1, 1, logHeaders.length).setValues([data.row]);
+    } else {
+      logSheet.appendRow(data.row);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
-  if (targetRow > 0) {
-    sheet.getRange(targetRow, 1, 1, headers.length).setValues([data.row]);
-  } else {
-    sheet.appendRow(data.row);
-  }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+
+  return ContentService.createTextOutput(JSON.stringify({ ok: false }))
     .setMimeType(ContentService.MimeType.JSON);
 }`;

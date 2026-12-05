@@ -17,22 +17,27 @@ import {
 } from 'lucide-react';
 import {
   APPS_SCRIPT_TEMPLATE,
+  DEFAULT_MATCH_LOG_TAB_NAME,
   OWNER_ADMIN_EMAIL,
   type PlayerAccountRecord,
   type SheetConnectionInfo,
+  type SheetMatchLogEntry,
   createStatsSpreadsheet,
   exportPlayersToCsv,
+  fetchAllSheetMatchLogs,
   fetchAllSheetPlayers,
   getCachedGoogleAccessToken,
   getPlayerSyncEndpoint,
   getSpreadsheetMetadata,
   isAuthorizedOwnerEmail,
+  mergeMatchLogs,
   mergePlayerLists,
   parseSpreadsheetId,
   saveLastSheetLink,
   savePlayerSyncEndpoint,
   signInWithGoogleSheets,
   signOutGoogleSheets,
+  upsertMatchLogsToSheet,
   upsertPlayersToSheet,
 } from '../utils/googleSheetsSync';
 import type { SheetConfirmRequest } from './SheetConfirmModal';
@@ -44,10 +49,12 @@ interface AdminPortalModalProps {
   hasGoogleToken: boolean;
   sheetInfo: SheetConnectionInfo | null;
   sheetPlayers: PlayerAccountRecord[];
+  sheetMatchLogs: SheetMatchLogEntry[];
   localAccounts: PlayerAccountRecord[];
   onClose: () => void;
   onSheetInfoChange: (info: SheetConnectionInfo | null) => void;
   onSheetPlayersLoaded: (players: PlayerAccountRecord[]) => void;
+  onSheetMatchLogsLoaded: (logs: SheetMatchLogEntry[]) => void;
   requestSheetConfirm: (req: SheetConfirmRequest) => void;
 }
 
@@ -57,10 +64,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   hasGoogleToken,
   sheetInfo,
   sheetPlayers,
+  sheetMatchLogs,
   localAccounts,
   onClose,
   onSheetInfoChange,
   onSheetPlayersLoaded,
+  onSheetMatchLogsLoaded,
   requestSheetConfirm,
 }) => {
   const [sheetInput, setSheetInput] = useState<string>(sheetInfo?.spreadsheetId ?? '');
@@ -84,6 +93,10 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     () => mergePlayerLists(sheetPlayers, localAccounts),
     [sheetPlayers, localAccounts],
   );
+  const mergedMatchLogs = useMemo(
+    () => mergeMatchLogs(sheetMatchLogs, localAccounts),
+    [sheetMatchLogs, localAccounts],
+  );
 
   if (!open) return null;
 
@@ -101,13 +114,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         return;
       }
       if (sheetInfo) {
-        const rows = await fetchAllSheetPlayers(
-          accessToken,
-          sheetInfo.spreadsheetId,
-          sheetInfo.sheetName,
-        );
+        const [rows, logs] = await Promise.all([
+          fetchAllSheetPlayers(accessToken, sheetInfo.spreadsheetId, sheetInfo.sheetName),
+          fetchAllSheetMatchLogs(accessToken, sheetInfo.spreadsheetId),
+        ]);
         onSheetPlayersLoaded(rows);
-        setStatusMsg(`已登入管理員並載入試算表「${sheetInfo.title}」（${rows.length} 筆資料）。`);
+        onSheetMatchLogsLoaded(logs);
+        setStatusMsg(
+          `已登入管理員並載入試算表「${sheetInfo.title}」（${rows.length} 位玩家、${logs.length} 筆對戰紀錄）。`,
+        );
       } else {
         setStatusMsg('管理員驗證成功！請連接現有試算表或一鍵建立新的玩家統計比較表。');
       }
@@ -140,12 +155,18 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     setBusy(true);
     try {
       const info = await getSpreadsheetMetadata(token, parsedId);
-      const rows = await fetchAllSheetPlayers(token, info.spreadsheetId, info.sheetName);
+      const [rows, logs] = await Promise.all([
+        fetchAllSheetPlayers(token, info.spreadsheetId, info.sheetName),
+        fetchAllSheetMatchLogs(token, info.spreadsheetId),
+      ]);
       saveLastSheetLink(info);
       onSheetInfoChange(info);
       onSheetPlayersLoaded(rows);
+      onSheetMatchLogsLoaded(logs);
       setSheetInput(info.spreadsheetId);
-      setStatusMsg(`已成功連接試算表「${info.title}」，讀取 ${rows.length} 筆玩家資料。`);
+      setStatusMsg(
+        `已成功連接試算表「${info.title}」，讀取 ${rows.length} 位玩家資料與 ${logs.length} 筆對戰／懲罰紀錄。`,
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '連接試算表失敗。');
     } finally {
@@ -164,12 +185,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     const cleanTitle = newSheetTitle.trim() || '超級智慧王－玩家統計比較表';
     requestSheetConfirm({
       title: '確認建立玩家統計專用 Google 試算表',
-      description: '將建立一份只含「暱稱、學歷、就學狀態、性別、勝負狀況」等乾淨欄位的試算表（不含密碼雜湊）。',
+      description: '將建立一份含「玩家統計比較」與「對戰與懲罰紀錄（含被誰打屁股明細）」雙分頁的乾淨試算表（不含密碼雜湊）。',
       actionButtonLabel: '確認建立試算表',
       details: [
         { label: '試算表名稱', value: cleanTitle },
-        { label: '工作表分頁', value: '玩家統計比較' },
-        { label: '包含欄位', value: '帳號、暱稱、學歷、就學狀態(正在就讀/已經畢業)、性別、角色、現金、勝場、敗場、勝率、打/挨屁股、最高關卡' },
+        { label: '工作表分頁', value: `玩家統計比較 ／ ${DEFAULT_MATCH_LOG_TAB_NAME}` },
+        { label: '包含欄位', value: '玩家比較欄位 ＋ 每次對戰對手、勝負、打／被誰打屁股明細、結算現金與嗆聲' },
       ],
       onConfirm: async () => {
         const freshToken = getCachedGoogleAccessToken();
@@ -178,8 +199,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         saveLastSheetLink(created);
         onSheetInfoChange(created);
         onSheetPlayersLoaded([]);
+        onSheetMatchLogsLoaded([]);
         setSheetInput(created.spreadsheetId);
-        setStatusMsg(`已成功建立試算表「${created.title}」！`);
+        setStatusMsg(`已成功建立雙分頁試算表「${created.title}」！`);
       },
     });
   };
@@ -191,9 +213,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     if (!token || !sheetInfo || !isOwnerVerified) return;
     setBusy(true);
     try {
-      const rows = await fetchAllSheetPlayers(token, sheetInfo.spreadsheetId, sheetInfo.sheetName);
+      const [rows, logs] = await Promise.all([
+        fetchAllSheetPlayers(token, sheetInfo.spreadsheetId, sheetInfo.sheetName),
+        fetchAllSheetMatchLogs(token, sheetInfo.spreadsheetId),
+      ]);
       onSheetPlayersLoaded(rows);
-      setStatusMsg(`已從 Google 試算表重新讀取 ${rows.length} 筆最新資料。`);
+      onSheetMatchLogsLoaded(logs);
+      setStatusMsg(
+        `已從 Google 試算表重新讀取 ${rows.length} 位玩家與 ${logs.length} 筆對戰懲罰紀錄。`,
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '重新讀取失敗。');
     } finally {
@@ -214,14 +242,16 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       return;
     }
 
+    const localMatchCount = localAccounts.reduce((acc, p) => acc + (p.history?.length ?? 0), 0);
+
     requestSheetConfirm({
-      title: '確認將玩家統計資料寫入 Google 試算表',
-      description: '會將目前彙整的玩家暱稱、學歷、就學狀態、性別與勝負統計寫入您的試算表（不包含任何密碼雜湊）。',
-      actionButtonLabel: `確認寫入 ${mergedPlayers.length} 筆資料`,
+      title: '確認將玩家統計與對戰明細寫入 Google 試算表',
+      description: '會同步玩家總表，並將每次比賽的對手與「被誰打屁股／打了誰屁股」明細寫入第二個分頁（不含任何密碼雜湊）。',
+      actionButtonLabel: `確認寫入（${mergedPlayers.length} 位玩家）`,
       details: [
-        { label: '目標試算表', value: `${sheetInfo.title}（${sheetInfo.sheetName}）` },
-        { label: '預計同步筆數', value: `${mergedPlayers.length} 位玩家` },
-        { label: '資料欄位', value: '帳號、暱稱、學歷、就學狀態、性別、勝場、敗場、勝率、懲罰次數、現金、關卡' },
+        { label: '玩家統計分頁', value: `${sheetInfo.title}（${sheetInfo.sheetName}）` },
+        { label: '對戰明細分頁', value: `${DEFAULT_MATCH_LOG_TAB_NAME}（本機待寫入 ${localMatchCount} 筆對戰）` },
+        { label: '新增資訊', value: '每場對手名稱、勝負結果、打屁股對象（被誰打／打了誰）、結算現金' },
       ],
       onConfirm: async () => {
         const freshToken = getCachedGoogleAccessToken();
@@ -232,8 +262,16 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           sheetInfo.sheetName,
           mergedPlayers,
         );
+        const updatedLogs = await upsertMatchLogsToSheet(
+          freshToken,
+          sheetInfo.spreadsheetId,
+          localAccounts,
+        );
         onSheetPlayersLoaded(updatedRows);
-        setStatusMsg(`已成功將 ${updatedRows.length} 筆乾淨的玩家比較資料同步至 Google 試算表！`);
+        onSheetMatchLogsLoaded(updatedLogs);
+        setStatusMsg(
+          `已成功同步 ${updatedRows.length} 位玩家統計與 ${updatedLogs.length} 筆對戰／打屁股明細至 Google 試算表！`,
+        );
       },
     });
   };
@@ -554,6 +592,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
               {/* Statistics Dashboard (Owner Only) */}
               <StatisticsDashboard
                 players={mergedPlayers}
+                matchLogs={mergedMatchLogs}
                 sourceLabel={
                   sheetInfo
                     ? `目前顯示：Google 試算表「${sheetInfo.title}」＋ 本機玩家資料`

@@ -65,12 +65,14 @@ import { SheetConfirmModal, type SheetConfirmRequest } from './components/SheetC
 import {
   type PlayerAccountRecord,
   type SheetConnectionInfo,
+  type SheetMatchLogEntry,
   computeAggregateStats,
   computeHighestUnlockedStage,
   loadLastSheetLink,
   loadLocalAccounts,
   saveLocalAccounts,
   subscribeGoogleAuth,
+  syncMatchLogToRemoteSheet,
   syncPlayerToRemoteSheet,
 } from './utils/googleSheetsSync';
 import { soundFX } from './utils/sound';
@@ -80,6 +82,7 @@ type NavTab = 'BOSS' | 'MULTIPLAYER' | 'RULES' | 'HISTORY' | 'GALLERY';
 interface MatchRecord {
   id: string;
   timestamp: string;
+  recordedAt?: string;
   mode: '關主挑戰' | '真人連線';
   opponentName: string;
   result: 'WIN' | 'LOSS' | 'TIE';
@@ -175,10 +178,12 @@ export default function App() {
   const [hasGoogleToken, setHasGoogleToken] = useState<boolean>(false);
   const [sheetInfo, setSheetInfo] = useState<SheetConnectionInfo | null>(() => loadLastSheetLink());
   const [sheetPlayers, setSheetPlayers] = useState<PlayerAccountRecord[]>([]);
+  const [sheetMatchLogs, setSheetMatchLogs] = useState<SheetMatchLogEntry[]>([]);
   const [pendingSheetConfirm, setPendingSheetConfirm] = useState<SheetConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState<boolean>(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const skipNextSaveRef = useRef<boolean>(false);
+  const lastSyncedMatchSigRef = useRef<string>('');
 
   const resolvedProtagonists = PROTAGONIST_ROLES.map((role) =>
     resolveProtagonistWithOverrides(role, assetOverrides),
@@ -313,6 +318,14 @@ export default function App() {
     });
     const timer = setTimeout(() => {
       void syncPlayerToRemoteSheet(updatedRecord);
+      const latestMatch = updatedRecord.history[0];
+      if (latestMatch) {
+        const sig = `${latestMatch.id}::${latestMatch.tauntComment}`;
+        if (sig !== lastSyncedMatchSigRef.current) {
+          lastSyncedMatchSigRef.current = sig;
+          void syncMatchLogToRemoteSheet(updatedRecord, latestMatch);
+        }
+      }
     }, 1400);
     return () => clearTimeout(timer);
   }, [liveActiveAccount]);
@@ -560,6 +573,7 @@ export default function App() {
             appendHistoryRecord({
               id: recId,
               timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
+              recordedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
               mode: '關主挑戰',
               opponentName: prev.opponentDisplayName,
               result: 'TIE',
@@ -649,6 +663,7 @@ export default function App() {
           appendHistoryRecord({
             id: recId,
             timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
+            recordedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
             mode: '關主挑戰',
             opponentName: prev.opponentDisplayName,
             result: outcome,
@@ -954,6 +969,7 @@ export default function App() {
       appendHistoryRecord({
         id: recId,
         timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
+        recordedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
         mode: '真人連線',
         opponentName: opp.name,
         result,
@@ -1179,6 +1195,10 @@ export default function App() {
 
   const handleAccountLoginSuccess = useCallback((account: PlayerAccountRecord) => {
     skipNextSaveRef.current = true;
+    const firstMatch = account.history?.[0];
+    lastSyncedMatchSigRef.current = firstMatch
+      ? `${firstMatch.id}::${firstMatch.tauntComment}`
+      : '';
     setActiveAccount(account);
     setSelectedProtagonistId(getProtagonistById(account.selectedProtagonistId).id);
     setPlayerName(account.nickname || account.username);
@@ -2370,8 +2390,8 @@ export default function App() {
                               }`}
                             >
                               {item.result === 'WIN'
-                                ? '· 成功觸發對方打屁股'
-                                : '· 被觸發破產打屁股'}
+                                ? `· 打「${item.opponentName}」屁股`
+                                : `· 被「${item.opponentName}」打屁股`}
                             </span>
                           )}
                         </div>
@@ -2412,10 +2432,12 @@ export default function App() {
         hasGoogleToken={hasGoogleToken}
         sheetInfo={sheetInfo}
         sheetPlayers={sheetPlayers}
+        sheetMatchLogs={sheetMatchLogs}
         localAccounts={localAccounts}
         onClose={() => setAdminPortalOpen(false)}
         onSheetInfoChange={setSheetInfo}
         onSheetPlayersLoaded={setSheetPlayers}
+        onSheetMatchLogsLoaded={setSheetMatchLogs}
         requestSheetConfirm={requestSheetConfirm}
       />
 

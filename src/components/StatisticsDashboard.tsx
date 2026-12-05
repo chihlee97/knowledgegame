@@ -12,10 +12,12 @@ import {
   GENDER_OPTIONS,
   STUDY_STATUSES,
   type PlayerAccountRecord,
+  type SheetMatchLogEntry,
 } from '../utils/googleSheetsSync';
 
 interface StatisticsDashboardProps {
   players: PlayerAccountRecord[];
+  matchLogs: SheetMatchLogEntry[];
   sourceLabel: string;
 }
 
@@ -65,6 +67,7 @@ function calcWinRate(wins: number, losses: number): string {
 
 export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
   players,
+  matchLogs,
   sourceLabel,
 }) => {
   const summary = useMemo(() => {
@@ -397,6 +400,92 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
                       </td>
                     </tr>
                   ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Match & Spank Detail Log Table */}
+      <section className="rounded-2xl border border-slate-700/80 bg-[#0E1629] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Award className="h-4 w-4 text-rose-400" />
+            <h3 className="text-base font-black text-white">
+              每場比賽與打屁股對象明細（對應分頁：對戰與懲罰紀錄）
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400">共 {matchLogs.length} 筆對戰紀錄</span>
+        </div>
+
+        {matchLogs.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400">
+            尚無對戰紀錄，玩家打完比賽後會自動寫入「對戰與懲罰紀錄」分頁。
+          </div>
+        ) : (
+          <div className="mt-3 max-h-96 overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#0E1629]">
+                <tr className="border-b border-slate-800 text-slate-400">
+                  <th className="py-2 pr-3 font-bold">對戰時間</th>
+                  <th className="py-2 px-2 font-bold">玩家</th>
+                  <th className="py-2 px-2 font-bold">對手（模式）</th>
+                  <th className="py-2 px-2 font-bold">勝負</th>
+                  <th className="py-2 px-2 font-bold">被誰打屁股／打誰屁股</th>
+                  <th className="py-2 px-2 text-right font-bold">結算現金</th>
+                  <th className="py-2 pl-2 font-bold">紀錄／嗆聲</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {matchLogs.slice(0, 100).map((log) => (
+                  <tr key={`${log.matchId}_${log.username}`} className="hover:bg-slate-800/40">
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-mono-num text-[11px] text-slate-400">
+                      {log.recordedAt || '—'}
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <div className="font-bold text-white">{log.nickname}</div>
+                      <div className="text-[11px] text-slate-400">@{log.username}</div>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <div className="font-bold text-slate-200">{log.opponentName}</div>
+                      <div className="text-[11px] text-slate-400">{log.mode}</div>
+                    </td>
+                    <td className="py-2.5 px-2 font-bold">
+                      <span
+                        className={
+                          log.result === 'WIN'
+                            ? 'text-emerald-400'
+                            : log.result === 'LOSS'
+                              ? 'text-rose-400'
+                              : 'text-slate-300'
+                        }
+                      >
+                        {log.result === 'WIN' ? '勝' : log.result === 'LOSS' ? '敗' : '平手'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      {log.bankruptPunished && log.result !== 'TIE' ? (
+                        <span
+                          className={`inline-block rounded px-2 py-0.5 text-[11px] font-black ${
+                            log.result === 'LOSS'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {log.spankDetail}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">無懲罰</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono-num font-bold text-amber-400">
+                      ${log.cashAfter.toLocaleString()}
+                    </td>
+                    <td className="max-w-xs truncate py-2.5 pl-2 text-[11px] text-slate-300" title={log.tauntComment}>
+                      {log.tauntComment || '—'}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
