@@ -1175,7 +1175,6 @@ export default function App() {
     recordedMpMatchRef.current = null;
     recentQuestionIdsRef.current = [];
     setSelectedProtagonistId(DEFAULT_PROTAGONIST.id);
-    setPlayerName(DEFAULT_PROTAGONIST.name);
     setCash(GAME_CONFIG.INITIAL_CASH);
     setBossCashMap({});
     setBossStats({});
