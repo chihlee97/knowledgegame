@@ -321,6 +321,7 @@ export default function App() {
       saveLocalAccounts(next);
       return next;
     });
+    let matchTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       void syncPlayerToRemoteSheet(updatedRecord);
       const latestMatch = updatedRecord.history[0];
@@ -328,11 +329,16 @@ export default function App() {
         const sig = `${latestMatch.id}::${latestMatch.tauntComment}`;
         if (sig !== lastSyncedMatchSigRef.current) {
           lastSyncedMatchSigRef.current = sig;
-          void syncMatchLogToRemoteSheet(updatedRecord, latestMatch);
+          matchTimer = setTimeout(() => {
+            void syncMatchLogToRemoteSheet(updatedRecord, latestMatch);
+          }, 250);
         }
       }
-    }, 1400);
-    return () => clearTimeout(timer);
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      if (matchTimer) clearTimeout(matchTimer);
+    };
   }, [liveActiveAccount]);
 
   const [bossMatch, setBossMatch] = useState<BossMatchState | null>(null);
@@ -1242,6 +1248,21 @@ export default function App() {
   }, []);
 
   const handleLogoutAccount = useCallback(() => {
+    if (liveActiveAccount) {
+      const flushRecord: PlayerAccountRecord = {
+        ...liveActiveAccount,
+        updatedAt: new Date().toISOString(),
+      };
+      void syncPlayerToRemoteSheet(flushRecord);
+      const latestMatch = flushRecord.history[0];
+      if (latestMatch) {
+        const sig = `${latestMatch.id}::${latestMatch.tauntComment}`;
+        if (sig !== lastSyncedMatchSigRef.current) {
+          lastSyncedMatchSigRef.current = sig;
+          void syncMatchLogToRemoteSheet(flushRecord, latestMatch);
+        }
+      }
+    }
     clearBossTimers();
     setBossMatch(null);
     if (mpRoom) {
@@ -1249,7 +1270,7 @@ export default function App() {
       setMpRoom(null);
     }
     setActiveAccount(null);
-  }, [clearBossTimers, mpRoom, sendWs]);
+  }, [liveActiveAccount, clearBossTimers, mpRoom, sendWs]);
 
   const requestSheetConfirm = useCallback((req: SheetConfirmRequest) => {
     setConfirmError(null);

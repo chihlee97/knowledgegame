@@ -964,7 +964,10 @@ export function mergePlayerLists(
     const sheetTime = Date.parse(existing.updatedAt || '') || 0;
     const localMatches = local.totalWins + local.totalLosses;
     const sheetMatches = existing.totalWins + existing.totalLosses;
-    if (localTime > sheetTime || localMatches > sheetMatches) {
+    if (
+      localMatches > sheetMatches ||
+      (localMatches === sheetMatches && localTime > sheetTime)
+    ) {
       map.set(key, { ...local, rowIndex: existing.rowIndex });
     }
   }
@@ -1110,59 +1113,79 @@ export async function syncMatchLogToRemoteSheet(
 }
 
 export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
-  var data = JSON.parse(e.postData.contents);
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var lock = LockService.getScriptLock();
+  lock.tryLock(10000);
+  try {
+    var data = JSON.parse(e.postData.contents);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  if (data.action === 'upsertStats' && data.username && Array.isArray(data.row)) {
-    var sheet = ss.getSheetByName('玩家統計比較') || ss.insertSheet('玩家統計比較');
-    var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','終極打屁股次數','被終極懲罰次數','最高突破關卡','建立時間','最後更新時間'];
-    if (sheet.getLastRow() === 0 || String(sheet.getRange(1, 13).getValue()).trim() !== '終極打屁股次數') {
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    }
-    var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
-    var targetRow = -1;
-    for (var i = 1; i < values.length; i++) {
-      if (String(values[i][0]).toLowerCase() === String(data.username).toLowerCase()) {
-        targetRow = i + 1;
-        break;
+    if (data.action === 'upsertStats' && data.username && Array.isArray(data.row)) {
+      var sheet = ss.getSheetByName('玩家統計比較') || ss.insertSheet('玩家統計比較');
+      var headers = ['帳號','暱稱','學歷','就學狀態','性別','出戰角色','目前現金','總勝場','總敗場','勝率','打屁股次數','被打屁股次數','終極打屁股次數','被終極懲罰次數','最高突破關卡','建立時間','最後更新時間'];
+      if (sheet.getLastRow() === 0 || String(sheet.getRange(1, 13).getValue()).trim() !== '終極打屁股次數') {
+        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       }
-    }
-    if (targetRow > 0) {
-      sheet.getRange(targetRow, 1, 1, headers.length).setValues([data.row]);
-    } else {
-      sheet.appendRow(data.row);
-    }
-    return ContentService.createTextOutput(JSON.stringify({ ok: true }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-
-  if (data.action === 'upsertMatchLog' && data.matchId && data.username && Array.isArray(data.row)) {
-    var logSheet = ss.getSheetByName('對戰與懲罰紀錄') || ss.insertSheet('對戰與懲罰紀錄');
-    var logHeaders = ['紀錄ID','對戰時間','玩家帳號','玩家暱稱','學歷','就學狀態','性別','對戰模式','對手名稱','勝負結果','是否破產懲罰','是否為終極懲罰','打屁股對象（懲罰明細）','結算後現金','對戰紀錄／嗆聲'];
-    if (logSheet.getLastRow() === 0 || String(logSheet.getRange(1, 12).getValue()).trim() !== '是否為終極懲罰') {
-      logSheet.getRange(1, 1, 1, logHeaders.length).setValues([logHeaders]);
-    }
-    var lastRow = Math.max(1, logSheet.getLastRow());
-    var idAndUsers = logSheet.getRange(1, 1, lastRow, 3).getValues();
-    var matchRow = -1;
-    for (var j = 1; j < idAndUsers.length; j++) {
-      if (
-        String(idAndUsers[j][0]) === String(data.matchId) &&
-        String(idAndUsers[j][2]).toLowerCase() === String(data.username).toLowerCase()
-      ) {
-        matchRow = j + 1;
-        break;
+      var row = data.row.slice(0);
+      if (row.length === 15) {
+        row = row.slice(0, 12).concat([0, 0], row.slice(12));
       }
-    }
-    if (matchRow > 0) {
-      logSheet.getRange(matchRow, 1, 1, logHeaders.length).setValues([data.row]);
-    } else {
-      logSheet.appendRow(data.row);
-    }
-    return ContentService.createTextOutput(JSON.stringify({ ok: true }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
+      while (row.length < headers.length) row.push('');
+      if (row.length > headers.length) row = row.slice(0, headers.length);
 
-  return ContentService.createTextOutput(JSON.stringify({ ok: false }))
-    .setMimeType(ContentService.MimeType.JSON);
+      var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
+      var targetRow = -1;
+      for (var i = 1; i < values.length; i++) {
+        if (String(values[i][0]).toLowerCase() === String(data.username).toLowerCase()) {
+          targetRow = i + 1;
+          break;
+        }
+      }
+      if (targetRow > 0) {
+        sheet.getRange(targetRow, 1, 1, headers.length).setValues([row]);
+      } else {
+        sheet.appendRow(row);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (data.action === 'upsertMatchLog' && data.matchId && data.username && Array.isArray(data.row)) {
+      var logSheet = ss.getSheetByName('對戰與懲罰紀錄') || ss.insertSheet('對戰與懲罰紀錄');
+      var logHeaders = ['紀錄ID','對戰時間','玩家帳號','玩家暱稱','學歷','就學狀態','性別','對戰模式','對手名稱','勝負結果','是否破產懲罰','是否為終極懲罰','打屁股對象（懲罰明細）','結算後現金','對戰紀錄／嗆聲'];
+      if (logSheet.getLastRow() === 0 || String(logSheet.getRange(1, 12).getValue()).trim() !== '是否為終極懲罰') {
+        logSheet.getRange(1, 1, 1, logHeaders.length).setValues([logHeaders]);
+      }
+      var logRow = data.row.slice(0);
+      if (logRow.length === 14) {
+        logRow = logRow.slice(0, 11).concat(['否'], logRow.slice(11));
+      }
+      while (logRow.length < logHeaders.length) logRow.push('');
+      if (logRow.length > logHeaders.length) logRow = logRow.slice(0, logHeaders.length);
+
+      var lastRow = Math.max(1, logSheet.getLastRow());
+      var idAndUsers = logSheet.getRange(1, 1, lastRow, 3).getValues();
+      var matchRow = -1;
+      for (var j = 1; j < idAndUsers.length; j++) {
+        if (
+          String(idAndUsers[j][0]) === String(data.matchId) &&
+          String(idAndUsers[j][2]).toLowerCase() === String(data.username).toLowerCase()
+        ) {
+          matchRow = j + 1;
+          break;
+        }
+      }
+      if (matchRow > 0) {
+        logSheet.getRange(matchRow, 1, 1, logHeaders.length).setValues([logRow]);
+      } else {
+        logSheet.appendRow(logRow);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ ok: false }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (err) {}
+  }
 }`;

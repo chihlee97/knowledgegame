@@ -114,14 +114,19 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         return;
       }
       if (sheetInfo) {
+        const refreshedInfo = await getSpreadsheetMetadata(accessToken, sheetInfo.spreadsheetId);
+        if (refreshedInfo.sheetName !== sheetInfo.sheetName) {
+          saveLastSheetLink(refreshedInfo);
+          onSheetInfoChange(refreshedInfo);
+        }
         const [rows, logs] = await Promise.all([
-          fetchAllSheetPlayers(accessToken, sheetInfo.spreadsheetId, sheetInfo.sheetName),
-          fetchAllSheetMatchLogs(accessToken, sheetInfo.spreadsheetId),
+          fetchAllSheetPlayers(accessToken, refreshedInfo.spreadsheetId, refreshedInfo.sheetName),
+          fetchAllSheetMatchLogs(accessToken, refreshedInfo.spreadsheetId),
         ]);
         onSheetPlayersLoaded(rows);
         onSheetMatchLogsLoaded(logs);
         setStatusMsg(
-          `已登入管理員並載入試算表「${sheetInfo.title}」（${rows.length} 位玩家、${logs.length} 筆對戰紀錄）。`,
+          `已登入管理員並載入試算表「${refreshedInfo.title}」（${rows.length} 位玩家、${logs.length} 筆對戰紀錄）。`,
         );
       } else {
         setStatusMsg('管理員驗證成功！請連接現有試算表或一鍵建立新的玩家統計比較表。');
@@ -213,9 +218,14 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     if (!token || !sheetInfo || !isOwnerVerified) return;
     setBusy(true);
     try {
+      const refreshedInfo = await getSpreadsheetMetadata(token, sheetInfo.spreadsheetId);
+      if (refreshedInfo.sheetName !== sheetInfo.sheetName) {
+        saveLastSheetLink(refreshedInfo);
+        onSheetInfoChange(refreshedInfo);
+      }
       const [rows, logs] = await Promise.all([
-        fetchAllSheetPlayers(token, sheetInfo.spreadsheetId, sheetInfo.sheetName),
-        fetchAllSheetMatchLogs(token, sheetInfo.spreadsheetId),
+        fetchAllSheetPlayers(token, refreshedInfo.spreadsheetId, refreshedInfo.sheetName),
+        fetchAllSheetMatchLogs(token, refreshedInfo.spreadsheetId),
       ]);
       onSheetPlayersLoaded(rows);
       onSheetMatchLogsLoaded(logs);
