@@ -14,6 +14,7 @@ import {
   Crosshair,
   Images,
   MessageSquareText,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   BOSS_PROFILES,
@@ -82,6 +83,7 @@ interface PunishmentGalleryProps {
   onResetSlot: (characterId: string, slot: GallerySlotKind) => void;
   onResetCharacter: (characterId: string) => void;
   onResetAllOverrides: () => void;
+  onOpenAdminPortal?: () => void;
 }
 
 const GALLERY_PASSCODE = 'abcc';
@@ -120,6 +122,7 @@ export const PunishmentGallery: React.FC<PunishmentGalleryProps> = ({
   onResetSlot,
   onResetCharacter,
   onResetAllOverrides,
+  onOpenAdminPortal,
 }) => {
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -453,6 +456,17 @@ export const PunishmentGallery: React.FC<PunishmentGalleryProps> = ({
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>全部恢復預設</span>
+            </button>
+          )}
+
+          {onOpenAdminPortal && (
+            <button
+              type="button"
+              onClick={onOpenAdminPortal}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-500/25 whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>站長統計與試算表</span>
             </button>
           )}
 

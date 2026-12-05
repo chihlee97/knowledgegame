@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Volume2,
   VolumeX,
@@ -11,6 +12,8 @@ import {
   History,
   RotateCcw,
   Lock,
+  LogOut,
+  GraduationCap,
 } from 'lucide-react';
 import {
   BOSS_PROFILES,
@@ -56,6 +59,20 @@ import { MatchSummaryView } from './components/MatchSummaryView';
 import { RulesAndHostingGuide } from './components/RulesAndHostingGuide';
 import { PunishmentGallery } from './components/PunishmentGallery';
 import { PunishmentSummaryTable } from './components/PunishmentSummaryTable';
+import { StartAuthScreen } from './components/StartAuthScreen';
+import { AdminPortalModal } from './components/AdminPortalModal';
+import { SheetConfirmModal, type SheetConfirmRequest } from './components/SheetConfirmModal';
+import {
+  type PlayerAccountRecord,
+  type SheetConnectionInfo,
+  computeAggregateStats,
+  computeHighestUnlockedStage,
+  loadLastSheetLink,
+  loadLocalAccounts,
+  saveLocalAccounts,
+  subscribeGoogleAuth,
+  syncPlayerToRemoteSheet,
+} from './utils/googleSheetsSync';
 import { soundFX } from './utils/sound';
 
 type NavTab = 'BOSS' | 'MULTIPLAYER' | 'RULES' | 'HISTORY' | 'GALLERY';
@@ -148,6 +165,21 @@ export default function App() {
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [resetToast, setResetToast] = useState<boolean>(false);
 
+  // Player account & Admin-only portal states
+  const [activeAccount, setActiveAccount] = useState<PlayerAccountRecord | null>(null);
+  const [localAccounts, setLocalAccounts] = useState<PlayerAccountRecord[]>(() =>
+    loadLocalAccounts(),
+  );
+  const [adminPortalOpen, setAdminPortalOpen] = useState<boolean>(false);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [hasGoogleToken, setHasGoogleToken] = useState<boolean>(false);
+  const [sheetInfo, setSheetInfo] = useState<SheetConnectionInfo | null>(() => loadLastSheetLink());
+  const [sheetPlayers, setSheetPlayers] = useState<PlayerAccountRecord[]>([]);
+  const [pendingSheetConfirm, setPendingSheetConfirm] = useState<SheetConfirmRequest | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState<boolean>(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const skipNextSaveRef = useRef<boolean>(false);
+
   const resolvedProtagonists = PROTAGONIST_ROLES.map((role) =>
     resolveProtagonistWithOverrides(role, assetOverrides),
   );
@@ -155,6 +187,33 @@ export default function App() {
     resolvedProtagonists.find((r) => r.id === DEFAULT_PROTAGONIST.id) ?? resolvedProtagonists[0];
   const selectedProtagonist =
     resolvedProtagonists.find((r) => r.id === selectedProtagonistId) ?? resolvedDefaultProtagonist;
+
+  const liveActiveAccount = useMemo<PlayerAccountRecord | null>(() => {
+    if (!activeAccount) return null;
+    const agg = computeAggregateStats(bossStats);
+    return {
+      ...activeAccount,
+      nickname: playerName.trim() || activeAccount.nickname,
+      selectedProtagonistId,
+      cash,
+      bossCashMap,
+      bossStats,
+      history: history.slice(0, 30),
+      totalWins: agg.totalWins,
+      totalLosses: agg.totalLosses,
+      totalSpankedBoss: agg.totalSpankedBoss,
+      totalSpankedByBoss: agg.totalSpankedByBoss,
+      highestUnlockedStage: computeHighestUnlockedStage(bossStats),
+    };
+  }, [activeAccount, playerName, selectedProtagonistId, cash, bossCashMap, bossStats, history]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeGoogleAuth((user, tokenOk) => {
+      setGoogleUser(user);
+      setHasGoogleToken(tokenOk);
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -233,6 +292,30 @@ export default function App() {
       // Ignore quota issues
     }
   }, [selectedProtagonistId, playerName, cash, bossCashMap, bossStats, mpStats, history]);
+
+  // Persist gameplay progress to the signed-in player's account & optional remote Sheet webhook
+  useEffect(() => {
+    if (!liveActiveAccount) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    const updatedRecord: PlayerAccountRecord = {
+      ...liveActiveAccount,
+      updatedAt: new Date().toISOString(),
+    };
+    setLocalAccounts((prev) => {
+      const next = prev.map((acc) =>
+        acc.username.toLowerCase() === updatedRecord.username.toLowerCase() ? updatedRecord : acc,
+      );
+      saveLocalAccounts(next);
+      return next;
+    });
+    const timer = setTimeout(() => {
+      void syncPlayerToRemoteSheet(updatedRecord);
+    }, 1400);
+    return () => clearTimeout(timer);
+  }, [liveActiveAccount]);
 
   const [bossMatch, setBossMatch] = useState<BossMatchState | null>(null);
   const bossTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -1089,6 +1172,63 @@ export default function App() {
     [updateHistoryTaunt],
   );
 
+  const handleLocalAccountsChange = useCallback((accounts: PlayerAccountRecord[]) => {
+    setLocalAccounts(accounts);
+    saveLocalAccounts(accounts);
+  }, []);
+
+  const handleAccountLoginSuccess = useCallback((account: PlayerAccountRecord) => {
+    skipNextSaveRef.current = true;
+    setActiveAccount(account);
+    setSelectedProtagonistId(getProtagonistById(account.selectedProtagonistId).id);
+    setPlayerName(account.nickname || account.username);
+    setCash(account.cash);
+    setBossCashMap(account.bossCashMap ?? {});
+    setBossStats(account.bossStats ?? {});
+    setHistory(account.history ?? []);
+    setActiveTab('BOSS');
+  }, []);
+
+  const handleLogoutAccount = useCallback(() => {
+    clearBossTimers();
+    setBossMatch(null);
+    if (mpRoom) {
+      sendWs({ type: 'room:leave' });
+      setMpRoom(null);
+    }
+    setActiveAccount(null);
+  }, [clearBossTimers, mpRoom, sendWs]);
+
+  const requestSheetConfirm = useCallback((req: SheetConfirmRequest) => {
+    setConfirmError(null);
+    setPendingSheetConfirm(req);
+  }, []);
+
+  const handleConfirmSheetAction = useCallback(async () => {
+    if (!pendingSheetConfirm) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    try {
+      await pendingSheetConfirm.onConfirm();
+      setPendingSheetConfirm(null);
+    } catch (err) {
+      setConfirmError(err instanceof Error ? err.message : '執行試算表寫入時發生錯誤。');
+    } finally {
+      setConfirmBusy(false);
+    }
+  }, [pendingSheetConfirm]);
+
+  // Mandatory login / registration gate (no guest entry)
+  if (!activeAccount) {
+    return (
+      <StartAuthScreen
+        localAccounts={localAccounts}
+        onLocalAccountsChange={handleLocalAccountsChange}
+        onLoginSuccess={handleAccountLoginSuccess}
+      />
+    );
+  }
+
   // =========================================================
   // ACTIVE MATCH VIEWS
   // =========================================================
@@ -1588,7 +1728,15 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleLogoutAccount}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-2 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-300 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5 text-amber-400" />
+              <span>登出帳號</span>
+            </button>
             {belowMinMpStake ? (
               <button
                 type="button"
@@ -1599,22 +1747,14 @@ export default function App() {
                   ? `已破產 · 領取 $${GAME_CONFIG.RESCUE_CASH.toLocaleString()} 重振資金`
                   : `補齊至 $${GAME_CONFIG.RESCUE_CASH.toLocaleString()} 重振資金`}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('MULTIPLAYER')}
-                className="rounded-lg border border-slate-700 bg-slate-800/90 px-4 py-2 text-xs font-bold text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-300 whitespace-nowrap shrink-0"
-              >
-                連線對戰 · 尚未開放
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
       </header>
 
       <div className="border-b border-slate-800/80 bg-[#121C33]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3 text-sm">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="h-14 w-[42px] overflow-hidden rounded-lg ring-1 ring-amber-400/70">
               <img
                 src={selectedProtagonist.avatar}
@@ -1635,10 +1775,31 @@ export default function App() {
                 onChange={(e) => setPlayerName(e.target.value)}
                 className="w-36 rounded-lg border border-slate-700 bg-[#0B1221] px-2.5 py-1 text-sm font-bold text-white focus:border-amber-400 focus:outline-none"
               />
+              {liveActiveAccount && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold text-slate-400">@{liveActiveAccount.username}</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-bold text-slate-200">
+                    {liveActiveAccount.educationLevel}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-black ${
+                      liveActiveAccount.studyStatus === '正在就讀'
+                        ? 'bg-sky-500/20 text-sky-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    <GraduationCap className="h-3 w-3" />
+                    {liveActiveAccount.studyStatus}
+                  </span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                    {liveActiveAccount.gender}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <Wallet className="h-4 w-4 text-amber-400" />
               <span className="text-xs text-slate-400">持有現金</span>
@@ -2170,6 +2331,7 @@ export default function App() {
             onResetSlot={handleResetAssetSlot}
             onResetCharacter={handleResetCharacterAssets}
             onResetAllOverrides={handleResetAllAssetOverrides}
+            onOpenAdminPortal={() => setAdminPortalOpen(true)}
           />
         )}
 
@@ -2243,6 +2405,30 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <AdminPortalModal
+        open={adminPortalOpen}
+        googleUser={googleUser}
+        hasGoogleToken={hasGoogleToken}
+        sheetInfo={sheetInfo}
+        sheetPlayers={sheetPlayers}
+        localAccounts={localAccounts}
+        onClose={() => setAdminPortalOpen(false)}
+        onSheetInfoChange={setSheetInfo}
+        onSheetPlayersLoaded={setSheetPlayers}
+        requestSheetConfirm={requestSheetConfirm}
+      />
+
+      <SheetConfirmModal
+        request={pendingSheetConfirm}
+        busy={confirmBusy}
+        error={confirmError}
+        onCancel={() => {
+          setConfirmError(null);
+          setPendingSheetConfirm(null);
+        }}
+        onConfirm={handleConfirmSheetAction}
+      />
     </div>
   );
 }
